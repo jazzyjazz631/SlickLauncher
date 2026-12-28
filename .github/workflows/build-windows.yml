@@ -1,0 +1,85 @@
+name: Build SlickLauncher for Windows
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slicklauncher-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows-installer:
+    name: Build Windows setup executable
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install JavaScript dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build NSIS installer
+        run: npm run build:windows
+
+      - name: Prepare installer and checksum
+        shell: pwsh
+        run: |
+          $bundleDir = "src-tauri/target/release/bundle/nsis"
+          $installer = Get-ChildItem -Path $bundleDir -Filter "*.exe" |
+            Where-Object { $_.Name -match "setup" } |
+            Select-Object -First 1
+
+          if (-not $installer) {
+            throw "No NSIS setup executable was found in $bundleDir."
+          }
+
+          New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
+          Copy-Item $installer.FullName "artifacts/SlickLauncher-Setup.exe" -Force
+
+          $hash = (Get-FileHash "artifacts/SlickLauncher-Setup.exe" -Algorithm SHA256).Hash
+          "$hash  SlickLauncher-Setup.exe" | Set-Content "artifacts/SlickLauncher-Setup.exe.sha256"
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SlickLauncher-Windows-Installer
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-release:
+    name: Attach installer to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-windows-installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built installer
+        uses: actions/download-artifact@v4
+        with:
+          name: SlickLauncher-Windows-Installer
+          path: release-assets
+
+      - name: Publish GitHub Release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/SlickLauncher-Setup.exe
+            release-assets/SlickLauncher-Setup.exe.sha256
