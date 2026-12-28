@@ -6,12 +6,12 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager};
 
 const APP_USER_AGENT: &str = "SlickLauncher/0.1.0 (desktop launcher)";
-const MAX_MOD_BYTES: usize = 100 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES: usize = 100 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,9 +26,21 @@ pub struct Instance {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct LocalProfile {
     pub username: String,
     pub skin_lookup: String,
+    pub profile_mode: String,
+}
+
+impl Default for LocalProfile {
+    fn default() -> Self {
+        Self {
+            username: "Player".to_string(),
+            skin_lookup: String::new(),
+            profile_mode: "offline".to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,10 +63,7 @@ impl Default for LauncherState {
     fn default() -> Self {
         Self {
             instances: Vec::new(),
-            local_profile: LocalProfile {
-                username: "Player".to_string(),
-                skin_lookup: String::new(),
-            },
+            local_profile: LocalProfile::default(),
             preferences: Preferences {
                 ram_gb: 4,
                 compact_mode: false,
@@ -95,6 +104,8 @@ pub struct SkinLookup {
     pub uuid: String,
     pub model: String,
     pub skin_data_url: String,
+    pub profile_mode: String,
+    pub source: String,
 }
 
 fn data_file(app: &AppHandle) -> Result<PathBuf, String> {
@@ -217,7 +228,12 @@ fn create_instance(
 }
 
 #[tauri::command]
-fn set_local_profile(app: AppHandle, username: String, skin_lookup: String) -> Result<LauncherState, String> {
+fn set_local_profile(
+    app: AppHandle,
+    username: String,
+    skin_lookup: String,
+    profile_mode: String,
+) -> Result<LauncherState, String> {
     let username = username.trim();
     if username.is_empty()
         || username.len() > 16
@@ -225,9 +241,20 @@ fn set_local_profile(app: AppHandle, username: String, skin_lookup: String) -> R
     {
         return Err("Minecraft profile names must be 1–16 letters, numbers or underscores.".to_string());
     }
+    if profile_mode != "offline" && profile_mode != "online" {
+        return Err("Profile mode must be offline or online.".to_string());
+    }
+    let skin_lookup = skin_lookup.trim();
+    if !skin_lookup.is_empty()
+        && (skin_lookup.len() > 16
+            || !skin_lookup.chars().all(|character| character.is_ascii_alphanumeric() || character == '_'))
+    {
+        return Err("Skin lookup names must be 1–16 letters, numbers or underscores.".to_string());
+    }
     let mut state = load_state(&app)?;
     state.local_profile.username = username.to_string();
-    state.local_profile.skin_lookup = skin_lookup.trim().to_string();
+    state.local_profile.skin_lookup = skin_lookup.to_string();
+    state.local_profile.profile_mode = profile_mode;
     save_state(&app, &state)?;
     Ok(state)
 }
@@ -272,7 +299,7 @@ async fn modrinth_search(
         return Err("Unsupported Modrinth project type.".to_string());
     }
     let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{project_type}")]];
-    if !loader.is_empty() && loader != "all" {
+    if project_type == "mod" && !loader.is_empty() && loader != "all" {
         facets.push(vec![format!("categories:{loader}")]);
     }
     if !minecraft_version.is_empty() && minecraft_version != "all" {
@@ -320,6 +347,7 @@ async fn modrinth_search(
 async fn modrinth_install(
     app: AppHandle,
     project_id: String,
+    project_type: String,
     instance_id: String,
     minecraft_version: String,
     loader: String,
@@ -328,8 +356,15 @@ async fn modrinth_install(
     if project_id.is_empty() || project_id.len() > 32 || !project_id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("Invalid Modrinth project identifier.".to_string());
     }
+    let target_folder = match project_type.as_str() {
+        "mod" => "mods",
+        "shader" => "shaderpacks",
+        "resourcepack" => "resourcepacks",
+        "modpack" => return Err("Modpack import is not supported yet. Install individual mods and packs instead.".to_string()),
+        _ => return Err("Unsupported Modrinth project type.".to_string()),
+    };
     let allowed_loaders = ["fabric", "forge", "neoforge", "quilt"];
-    if !allowed_loaders.contains(&loader.as_str()) {
+    if project_type == "mod" && !allowed_loaders.contains(&loader.as_str()) {
         return Err("Choose Fabric, Forge, NeoForge or Quilt to install a mod.".to_string());
     }
     if minecraft_version.is_empty() || minecraft_version.len() > 16 {
@@ -341,16 +376,20 @@ async fn modrinth_install(
         return Err("Select an instance that exists in this launcher.".to_string());
     }
 
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .user_agent(APP_USER_AGENT)
+        .build()
+        .map_err(|error| format!("Could not initialize the download client: {error}"))?;
     let game_versions = serde_json::to_string(&vec![minecraft_version.clone()]).map_err(|error| error.to_string())?;
     let loaders = serde_json::to_string(&vec![loader.clone()]).map_err(|error| error.to_string())?;
-    let versions_response = client
-        .get(format!("https://api.modrinth.com/v2/project/{project_id}/version"))
-        .header(USER_AGENT, APP_USER_AGENT)
-        .query(&[("game_versions", game_versions), ("loaders", loaders)])
-        .send()
-        .await
-        .map_err(|error| format!("Could not retrieve compatible versions: {error}"))?;
+    let request = client.get(format!("https://api.modrinth.com/v2/project/{project_id}/version"));
+    let versions_response = if project_type == "mod" {
+        request.query(&[("game_versions", game_versions.as_str()), ("loaders", loaders.as_str())]).send().await
+    } else {
+        request.query(&[("game_versions", game_versions.as_str())]).send().await
+    }
+    .map_err(|error| format!("Could not retrieve compatible versions: {error}"))?;
     if !versions_response.status().is_success() {
         return Err(format!("Modrinth returned HTTP {} while checking versions.", versions_response.status()));
     }
@@ -365,34 +404,39 @@ async fn modrinth_install(
     }
     let file_name = selected["filename"].as_str().ok_or_else(|| "The selected file has no filename.".to_string())?;
     let path_name = Path::new(file_name).file_name().and_then(|name| name.to_str()).ok_or_else(|| "Invalid download filename.".to_string())?;
-    if path_name != file_name || !file_name.to_ascii_lowercase().ends_with(".jar") {
-        return Err("The selected file is not a valid .jar mod file.".to_string());
+    let expected_extension = if project_type == "mod" { ".jar" } else { ".zip" };
+    if path_name != file_name || !file_name.to_ascii_lowercase().ends_with(expected_extension) {
+        return Err(format!("The selected file is not a valid {expected_extension} file for this content type."));
     }
-    if selected["size"].as_u64().unwrap_or(0) > MAX_MOD_BYTES as u64 {
+    if selected["size"].as_u64().unwrap_or(0) > MAX_DOWNLOAD_BYTES as u64 {
         return Err("This file is larger than the 100 MB install limit.".to_string());
     }
 
-    let download_response = client.get(download_url).header(USER_AGENT, APP_USER_AGENT).send().await
-        .map_err(|error| format!("Mod download failed: {error}"))?;
+    let download_response = client.get(download_url).send().await
+        .map_err(|error| format!("Content download failed: {error}"))?;
     if !download_response.status().is_success() {
-        return Err(format!("Mod download returned HTTP {}.", download_response.status()));
+        return Err(format!("Content download returned HTTP {}.", download_response.status()));
     }
-    let bytes = download_response.bytes().await.map_err(|error| format!("Could not read mod file: {error}"))?;
-    if bytes.len() > MAX_MOD_BYTES {
+    let bytes = download_response.bytes().await.map_err(|error| format!("Could not read downloaded file: {error}"))?;
+    if bytes.len() > MAX_DOWNLOAD_BYTES {
         return Err("This file is larger than the 100 MB install limit.".to_string());
     }
 
-    let target_dir = instance_root(&app)?.join(&instance_id).join("mods");
-    fs::create_dir_all(&target_dir).map_err(|error| format!("Could not create mods folder: {error}"))?;
+    let target_dir = instance_root(&app)?.join(&instance_id).join(target_folder);
+    fs::create_dir_all(&target_dir).map_err(|error| format!("Could not create {target_folder} folder: {error}"))?;
     let target = target_dir.join(file_name);
     if target.exists() {
-        return Err("This mod file is already installed in the selected instance.".to_string());
+        return Err("This file is already installed in the selected instance.".to_string());
     }
-    fs::write(&target, &bytes).map_err(|error| format!("Could not write mod file: {error}"))?;
+    fs::write(&target, &bytes).map_err(|error| format!("Could not write downloaded file: {error}"))?;
 
+    let display_name = file_name
+        .trim_end_matches(expected_extension)
+        .replace('_', " ")
+        .replace('-', " ");
     Ok(ModFile {
         file_name: file_name.to_string(),
-        display_name: file_name.trim_end_matches(".jar").replace('_', " ").replace('-', " "),
+        display_name,
         enabled: true,
         size_bytes: bytes.len() as u64,
     })
@@ -459,8 +503,132 @@ fn toggle_mod(app: AppHandle, instance_id: String, file_name: String, enabled: b
     list_instance_mods(app, instance_id)
 }
 
+fn offline_avatar(username: &str) -> SkinLookup {
+    SkinLookup {
+        username: username.to_string(),
+        uuid: String::new(),
+        model: "default".to_string(),
+        skin_data_url: String::new(),
+        profile_mode: "offline".to_string(),
+        source: "offline-default".to_string(),
+    }
+}
+
+async fn resolve_public_profile(client: &reqwest::Client, username: &str) -> Result<Option<Value>, String> {
+    let urls = [
+        format!("https://api.minecraftservices.com/minecraft/profile/lookup/name/{username}"),
+        format!("https://api.mojang.com/users/profiles/minecraft/{username}"),
+    ];
+    let mut transient_error: Option<String> = None;
+
+    for url in urls {
+        let response = match client.get(&url).send().await {
+            Ok(response) => response,
+            Err(error) => {
+                transient_error = Some(format!("Mojang profile lookup failed: {error}"));
+                continue;
+            }
+        };
+        if response.status().is_success() {
+            let profile = response
+                .json::<Value>()
+                .await
+                .map_err(|error| format!("Invalid public profile response: {error}"))?;
+            return Ok(Some(profile));
+        }
+        if response.status().as_u16() == 429 {
+            return Err("Mojang's public profile service is rate-limiting requests. Try again shortly.".to_string());
+        }
+        if response.status().is_server_error() {
+            transient_error = Some(format!("Mojang's profile service is temporarily unavailable (HTTP {}).", response.status()));
+        }
+    }
+
+    if let Some(error) = transient_error {
+        return Err(error);
+    }
+    Ok(None)
+}
+
+async fn fetch_public_skin(client: &reqwest::Client, username: &str) -> Result<SkinLookup, String> {
+    let profile = resolve_public_profile(client, username)
+        .await?
+        .ok_or_else(|| "That username was not found in Mojang's public profile service.".to_string())?;
+    let uuid = profile["id"]
+        .as_str()
+        .ok_or_else(|| "The public profile response did not contain a UUID.".to_string())?
+        .to_string();
+    let official_name = profile["name"].as_str().unwrap_or(username).to_string();
+
+    let session_response = client
+        .get(format!("https://sessionserver.mojang.com/session/minecraft/profile/{uuid}"))
+        .send()
+        .await
+        .map_err(|error| format!("Skin lookup failed: {error}"))?;
+    if !session_response.status().is_success() {
+        return Err(format!("Mojang's skin service returned HTTP {}.", session_response.status()));
+    }
+
+    let session: Value = session_response
+        .json()
+        .await
+        .map_err(|error| format!("Invalid skin response: {error}"))?;
+    let encoded = session["properties"]
+        .as_array()
+        .and_then(|properties| {
+            properties
+                .iter()
+                .find(|property| property["name"].as_str() == Some("textures"))
+        })
+        .and_then(|property| property["value"].as_str())
+        .ok_or_else(|| "No public skin texture was found for this profile.".to_string())?;
+
+    let decoded = BASE64
+        .decode(encoded)
+        .map_err(|error| format!("Could not decode Mojang texture metadata: {error}"))?;
+    let texture_data: Value = serde_json::from_slice(&decoded)
+        .map_err(|error| format!("Invalid Mojang texture metadata: {error}"))?;
+    let skin = &texture_data["textures"]["SKIN"];
+    let skin_url = skin["url"]
+        .as_str()
+        .ok_or_else(|| "This profile has no public custom skin texture.".to_string())?;
+    if !skin_url.starts_with("https://textures.minecraft.net/") {
+        return Err("The skin texture did not match Mojang's texture host.".to_string());
+    }
+
+    let model = if skin["metadata"]["model"].as_str() == Some("slim") {
+        "slim"
+    } else {
+        "default"
+    };
+    let image_response = client
+        .get(skin_url)
+        .send()
+        .await
+        .map_err(|error| format!("Could not download skin texture: {error}"))?;
+    if !image_response.status().is_success() {
+        return Err(format!("Skin texture download returned HTTP {}.", image_response.status()));
+    }
+    let image_bytes = image_response
+        .bytes()
+        .await
+        .map_err(|error| format!("Could not read skin texture: {error}"))?;
+    if image_bytes.len() > 2 * 1024 * 1024 {
+        return Err("The skin texture is unexpectedly large.".to_string());
+    }
+
+    Ok(SkinLookup {
+        username: official_name,
+        uuid,
+        model: model.to_string(),
+        skin_data_url: format!("data:image/png;base64,{}", BASE64.encode(image_bytes)),
+        profile_mode: "online".to_string(),
+        source: "mojang".to_string(),
+    })
+}
+
 #[tauri::command]
-async fn lookup_skin(username: String) -> Result<SkinLookup, String> {
+async fn lookup_skin(username: String, profile_mode: String) -> Result<SkinLookup, String> {
     let username = username.trim();
     if username.is_empty()
         || username.len() > 16
@@ -468,54 +636,25 @@ async fn lookup_skin(username: String) -> Result<SkinLookup, String> {
     {
         return Err("Enter a valid Minecraft username (1–16 letters, numbers or underscores).".to_string());
     }
-    let client = reqwest::Client::new();
-    let lookup_url = format!("https://api.minecraftservices.com/minecraft/profile/lookup/name/{username}");
-    let lookup_response = client.get(&lookup_url).header(USER_AGENT, APP_USER_AGENT).send().await
-        .map_err(|error| format!("Profile lookup failed: {error}"))?;
-    let profile: Value = if lookup_response.status().is_success() {
-        lookup_response.json().await.map_err(|error| format!("Invalid profile response: {error}"))?
-    } else {
-        let fallback = client.get(format!("https://api.mojang.com/users/profiles/minecraft/{username}"))
-            .header(USER_AGENT, APP_USER_AGENT).send().await
-            .map_err(|error| format!("Profile lookup failed: {error}"))?;
-        if !fallback.status().is_success() {
-            return Err("That username could not be found on Mojang's public profile service.".to_string());
-        }
-        fallback.json().await.map_err(|error| format!("Invalid profile response: {error}"))?
-    };
-    let uuid = profile["id"].as_str().ok_or_else(|| "The profile response did not contain a UUID.".to_string())?.to_string();
-    let official_name = profile["name"].as_str().unwrap_or(username).to_string();
+    if profile_mode != "offline" && profile_mode != "online" {
+        return Err("Profile mode must be offline or online.".to_string());
+    }
 
-    let session_response = client.get(format!("https://sessionserver.mojang.com/session/minecraft/profile/{uuid}"))
-        .header(USER_AGENT, APP_USER_AGENT).send().await
-        .map_err(|error| format!("Skin lookup failed: {error}"))?;
-    if !session_response.status().is_success() {
-        return Err(format!("Mojang skin service returned HTTP {}.", session_response.status()));
+    let offline_mode = profile_mode == "offline";
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .user_agent(APP_USER_AGENT)
+        .build()
+        .map_err(|error| format!("Could not initialize profile lookup: {error}"))?;
+
+    match fetch_public_skin(&client, username).await {
+        Ok(mut skin) => {
+            skin.profile_mode = profile_mode;
+            Ok(skin)
+        }
+        Err(_error) if offline_mode => Ok(offline_avatar(username)),
+        Err(error) => Err(error),
     }
-    let session: Value = session_response.json().await.map_err(|error| format!("Invalid skin response: {error}"))?;
-    let encoded = session["properties"].as_array()
-        .and_then(|properties| properties.iter().find(|property| property["name"].as_str() == Some("textures")))
-        .and_then(|property| property["value"].as_str())
-        .ok_or_else(|| "No public skin texture was found for this profile.".to_string())?;
-    let decoded = BASE64.decode(encoded).map_err(|error| format!("Could not decode Mojang texture metadata: {error}"))?;
-    let texture_data: Value = serde_json::from_slice(&decoded).map_err(|error| format!("Invalid Mojang texture metadata: {error}"))?;
-    let skin = &texture_data["textures"]["SKIN"];
-    let skin_url = skin["url"].as_str().ok_or_else(|| "This profile has no custom skin texture.".to_string())?;
-    if !skin_url.starts_with("https://textures.minecraft.net/") {
-        return Err("The skin texture did not match Mojang's texture host.".to_string());
-    }
-    let model = if skin["metadata"]["model"].as_str() == Some("slim") { "slim" } else { "default" };
-    let image_response = client.get(skin_url).header(USER_AGENT, APP_USER_AGENT).send().await
-        .map_err(|error| format!("Could not download skin texture: {error}"))?;
-    if !image_response.status().is_success() {
-        return Err(format!("Skin texture download returned HTTP {}.", image_response.status()));
-    }
-    let image_bytes = image_response.bytes().await.map_err(|error| format!("Could not read skin texture: {error}"))?;
-    if image_bytes.len() > 2 * 1024 * 1024 {
-        return Err("The skin texture is unexpectedly large.".to_string());
-    }
-    let data_url = format!("data:image/png;base64,{}", BASE64.encode(image_bytes));
-    Ok(SkinLookup { username: official_name, uuid, model: model.to_string(), skin_data_url: data_url })
 }
 
 #[tauri::command]

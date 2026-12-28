@@ -1,6 +1,6 @@
 name: Build SlickLauncher for Windows
 
-on:
+'on':
   push:
   pull_request:
   workflow_dispatch:
@@ -30,8 +30,16 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+
       - name: Install JavaScript dependencies
         run: npm install --no-audit --no-fund
+
+      - name: Validate frontend syntax
+        run: npm run check
 
       - name: Build NSIS installer
         run: npm run build:windows
@@ -40,8 +48,13 @@ jobs:
         shell: pwsh
         run: |
           $bundleDir = "src-tauri/target/release/bundle/nsis"
+          if (-not (Test-Path $bundleDir)) {
+            throw "NSIS output directory was not created: $bundleDir"
+          }
+
           $installer = Get-ChildItem -Path $bundleDir -Filter "*.exe" |
             Where-Object { $_.Name -match "setup" } |
+            Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
 
           if (-not $installer) {

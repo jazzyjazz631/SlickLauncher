@@ -28,13 +28,12 @@ const icons = {
 
 let state = {
   instances: [],
-  localProfile: { username: 'Player', skinLookup: '' },
+  localProfile: { username: 'Player', skinLookup: '', profileMode: 'offline' },
   preferences: { ramGb: 4, compactMode: false, reduceMotion: false },
 };
 let selectedInstanceId = null;
 let activePage = 'home';
-let viewer = null;
-let SkinViewerClass = null;
+let activeSkinPreview = null;
 let currentMods = [];
 let latestSearch = [];
 let eventLog = [];
@@ -97,6 +96,13 @@ function topbarTitle() {
   return `<div class="breadcrumb"><span>${parent}</span>${icons.chevron}<strong>${child}</strong></div>`;
 }
 
+function sidebarAvatarMarkup() {
+  if (activeSkinPreview?.portraitDataUrl) {
+    return `<img src="${activeSkinPreview.portraitDataUrl}" alt="${escapeHtml(activeSkinPreview.username || 'Player')} avatar"/>`;
+  }
+  return escapeHtml((state.localProfile?.username || 'P').slice(0, 1).toUpperCase());
+}
+
 function shell() {
   app.innerHTML = `
     <div class="app-frame">
@@ -125,7 +131,7 @@ function shell() {
         <div class="sidebar-spacer"></div>
         <div class="sidebar-footnote"><span class="status-dot"></span><span>LOCAL WORKSPACE</span><span class="footnote-version">0.1.0</span></div>
         <button class="profile-chip" data-page="appearance">
-          <span class="profile-avatar">${escapeHtml((state.localProfile?.username || 'P').slice(0, 1).toUpperCase())}</span>
+          <span class="profile-avatar" id="sidebarAvatar">${sidebarAvatarMarkup()}</span>
           <span class="profile-meta"><strong>${escapeHtml(state.localProfile?.username || 'Player')}</strong><small>Local profile</small></span>
           ${icons.chevron}
         </button>
@@ -286,9 +292,16 @@ function renderMods() {
 }
 
 function renderAppearance() {
-  return `${pageHeading('PERSONAL / 04', 'Avatar studio', 'Preview the current public skin for a real Minecraft username.', '<span class="provider-pill">MOJANG PROFILE LOOKUP</span>')}
-    <div class="avatar-layout"><section class="avatar-stage"><div class="stage-topline"><span class="eyebrow">3D SKIN PREVIEW</span><span id="skinModelBadge" class="small-status">AWAITING PROFILE</span></div><canvas id="skinCanvas" width="420" height="500" aria-label="3D Minecraft skin preview"></canvas><div class="stage-caption"><span>DRAG TO ROTATE</span><span>SCROLL TO ZOOM</span></div></section>
-      <section class="avatar-controls"><div class="eyebrow">PROFILE SETTINGS</div><h2>Bring your skin<br/>into view.</h2><p>Set a local display identity, then look up a public Minecraft username to load its official skin texture into the 3D viewer. This does not sign in or change an online account.</p><form id="localProfileForm" class="local-profile-form"><label for="localDisplayName">OFFLINE DISPLAY NAME</label><div class="input-with-button"><input id="localDisplayName" maxlength="16" value="${escapeHtml(state.localProfile?.username || 'Player')}" autocomplete="off"/><button class="button button-outline" type="submit" id="saveLocalProfile">Save profile</button></div></form><form id="skinForm" class="skin-form"><label for="skinUsername">MINECRAFT USERNAME</label><div class="input-with-button"><input id="skinUsername" name="skinUsername" maxlength="16" value="${escapeHtml(state.localProfile?.skinLookup || '')}" placeholder="e.g. jeb_" autocomplete="off"/><button class="button button-primary" type="submit" id="skinLookupButton">Load skin ${icons.arrow}</button></div></form><div class="profile-note"><span>${icons.shield}</span><div><strong>Public profile lookup</strong><p>Only the public profile and skin texture are requested. No credentials or account tokens are collected.</p></div></div><div id="skinDetails" class="skin-details"><span class="detail-label">PROFILE</span><strong>No skin loaded</strong><span>Search for a username to see its 3D model.</span></div></section></div>`;
+  const mode = state.localProfile?.profileMode === 'online' ? 'online' : 'offline';
+  const lookupName = state.localProfile?.skinLookup || state.localProfile?.username || 'Player';
+  return `${pageHeading('PERSONAL / 04', 'Avatar studio', 'A clean 2D pixel portrait, resolved from the selected Minecraft profile.', '<span class="provider-pill">SKIN LOOKUP</span>')}
+    <div class="avatar-layout"><section class="avatar-stage"><div class="stage-topline"><span class="eyebrow">PIXEL AVATAR / 2D</span><span id="skinModelBadge" class="small-status">AWAITING PROFILE</span></div><div class="skin-portrait-frame"><div id="skinPortrait" class="skin-portrait" role="img" aria-label="Minecraft pixel avatar"><span class="portrait-placeholder">SL</span></div></div><div class="stage-caption"><span>PIXEL-PERFECT SKIN PORTRAIT</span><span>64 × 64 TEXTURE</span></div></section>
+      <section class="avatar-controls"><div class="eyebrow">PROFILE SETTINGS</div><h2>Your name.<br/>Your avatar.</h2><p>Use an online Minecraft username to retrieve its public Mojang skin. Offline profiles use the same public lookup when available, then fall back to a locally generated avatar. No account sign-in is required.</p>
+        <form id="localProfileForm" class="local-profile-form"><label for="localDisplayName">LOCAL DISPLAY NAME</label><div class="input-with-button"><input id="localDisplayName" maxlength="16" value="${escapeHtml(state.localProfile?.username || 'Player')}" autocomplete="off"/><button class="button button-outline" type="submit" id="saveLocalProfile">Save name</button></div></form>
+        <div class="mode-label">PROFILE MODE</div><div class="profile-mode-switch" role="radiogroup" aria-label="Profile mode"><label class="mode-option"><input type="radio" name="profileMode" value="offline" ${mode === 'offline' ? 'checked' : ''}/><span>Offline profile</span></label><label class="mode-option"><input type="radio" name="profileMode" value="online" ${mode === 'online' ? 'checked' : ''}/><span>Online username</span></label></div>
+        <form id="skinForm" class="skin-form"><label for="skinUsername">MINECRAFT USERNAME</label><div class="input-with-button"><input id="skinUsername" name="skinUsername" maxlength="16" value="${escapeHtml(lookupName)}" placeholder="Enter a Minecraft username" autocomplete="off"/><button class="button button-primary" type="submit" id="skinLookupButton">Find avatar ${icons.arrow}</button></div></form>
+        <div class="profile-note"><span>${icons.shield}</span><div><strong>Public profile only</strong><p>Online lookup uses Mojang's public profile and texture services. Offline names are kept locally; names without a public Mojang profile receive a local fallback portrait. No credentials or tokens are collected.</p></div></div>
+        <div id="skinDetails" class="skin-details"><span class="detail-label">PROFILE</span><strong>Ready to look up</strong><span>Avatar will be matched to the selected username.</span></div></section></div>`;
 }
 
 function renderAudio() {
@@ -307,7 +320,7 @@ function renderSettings() {
   return `${pageHeading('SYSTEM / 07', 'Settings', 'Configure local preferences and review the launcher’s current capabilities.', '')}
     <div class="settings-layout"><section class="settings-section"><div class="settings-title"><div class="eyebrow">PERFORMANCE</div><h2>Memory allocation</h2><p>A saved preference for the future official game-launch pipeline.</p></div><div class="setting-card"><label for="ramAllocation">ALLOCATED MEMORY <b id="ramValue">${state.preferences?.ramGb || 4} GB</b></label><input id="ramAllocation" type="range" min="2" max="16" step="1" value="${state.preferences?.ramGb || 4}"/><div class="range-hints"><span>2 GB</span><span>16 GB</span></div></div><div class="setting-card setting-toggle"><div><strong>Reduce motion</strong><span>Use fewer interface transitions.</span></div><input id="reduceMotion" type="checkbox" ${state.preferences?.reduceMotion ? 'checked' : ''}/></div><div class="setting-card setting-toggle"><div><strong>Compact layout</strong><span>Reduce spacing in lists and cards.</span></div><input id="compactMode" type="checkbox" ${state.preferences?.compactMode ? 'checked' : ''}/></div></section>
       <section class="settings-section"><div class="settings-title"><div class="eyebrow">ACCOUNT & SECURITY</div><h2>Authentication</h2><p>Offline profiles are local display identities, not authentication tokens.</p></div><div class="security-card"><div class="security-icon">${icons.shield}</div><div><strong>Official sign-in not connected</strong><p>Game launching must use Microsoft/Xbox/Minecraft ownership verification and official game assets. This starter does not fake sessions or bypass ownership.</p></div><span class="small-status">NOT CONNECTED</span></div><div class="security-card"><div class="security-icon">${icons.folder}</div><div><strong>Local data</strong><p>Settings and instance folders are stored in the operating system’s application data directory.</p></div><span class="small-status">ON DEVICE</span></div></section></div>
-    <div class="about-strip"><img src="/assets-logo.png" alt=""/><div><strong>SlickLauncher</strong><span>Rust + Tauri 2 · Build 0.1.0 · Graphite edition</span></div><span class="about-license">MIT / OPEN SOURCE STARTER</span></div>`;
+    <div class="about-strip"><img src="/assets-logo.png" alt=""/><div><strong>SlickLauncher</strong><span>Rust + Tauri 2 · Build 0.1.0 · Graphite edition</span></div><span class="about-license">EARLY ACCESS / SOURCE AVAILABLE</span></div>`;
 }
 
 function renderPage() {
@@ -317,7 +330,7 @@ function renderPage() {
   content.innerHTML = (renderers[activePage] || renderHome)();
   bindPageEvents();
   if (activePage === 'mods') refreshMods();
-  if (activePage === 'appearance') setupSkinViewer();
+  if (activePage === 'appearance') setupAvatarPreview();
   if (activePage === 'console') bindConsole();
   if (activePage === 'settings') bindSettings();
   if (activePage === 'audio') bindAudio();
@@ -350,6 +363,7 @@ function bindPageEvents() {
   search?.addEventListener('click', runModrinthSearch);
   document.querySelector('#modSearch')?.addEventListener('keydown', (event) => { if (event.key === 'Enter') runModrinthSearch(); });
   document.querySelector('#skinForm')?.addEventListener('submit', runSkinLookup);
+  document.querySelectorAll('input[name="profileMode"]').forEach((input) => input.addEventListener('change', () => { state.localProfile.profileMode = input.value; }));
   document.querySelector('#localProfileForm')?.addEventListener('submit', saveLocalProfile);
 }
 
@@ -402,7 +416,7 @@ async function createInstance(event) {
 async function runModrinthSearch() {
   const query = document.querySelector('#modSearch')?.value?.trim() || '';
   const projectType = document.querySelector('#projectType')?.value || 'mod';
-  const loader = document.querySelector('#loaderFilter')?.value || 'fabric';
+  const loader = projectType === 'mod' ? (document.querySelector('#loaderFilter')?.value || 'fabric') : 'all';
   const minecraftVersion = document.querySelector('#versionFilter')?.value || '1.21.4';
   const results = document.querySelector('#projectResults');
   const count = document.querySelector('#resultCount');
@@ -418,7 +432,7 @@ async function runModrinthSearch() {
       return;
     }
     results.innerHTML = latestSearch.map(projectCard).join('');
-    results.querySelectorAll('[data-install-project]').forEach((button) => button.addEventListener('click', () => installMod(button.dataset.installProject)));
+    results.querySelectorAll('[data-install-project]').forEach((button) => button.addEventListener('click', () => installMod(button.dataset.installProject, button.dataset.projectType)));
   } catch (error) {
     count.textContent = 'UNAVAILABLE';
     results.innerHTML = `<div class="search-empty"><div class="empty-mark">${icons.discover}</div><h3>Could not load catalogue.</h3><p>${escapeHtml(String(error))}</p><small>Run this page inside the Tauri desktop app to use the Rust network bridge.</small></div>`;
@@ -428,21 +442,26 @@ async function runModrinthSearch() {
 function projectCard(project) {
   const icon = project.iconUrl ? `<img src="${escapeHtml(project.iconUrl)}" alt="" loading="lazy"/>` : '<span class="project-placeholder">' + icons.mods + '</span>';
   const category = project.categories?.slice(0, 2).join(' · ') || project.projectType;
-  return `<article class="project-card"><div class="project-card-top"><div class="project-icon">${icon}</div><span class="project-type">${escapeHtml(project.projectType || 'MOD')}</span></div><h3>${escapeHtml(project.title)}</h3><p>${escapeHtml(project.description)}</p><div class="project-meta"><span>${escapeHtml(project.author)}</span><span>${formatNumber(project.downloads)} downloads</span></div><div class="project-card-bottom"><span>${escapeHtml(category)}</span><button class="button button-outline button-small" data-install-project="${escapeHtml(project.projectId)}">Install ${icons.arrow}</button></div></article>`;
+  const installable = project.projectType !== 'modpack';
+  const action = installable
+    ? `<button class="button button-outline button-small" data-install-project="${escapeHtml(project.projectId)}" data-project-type="${escapeHtml(project.projectType)}">Install ${icons.arrow}</button>`
+    : '<button class="button button-outline button-small" disabled title="Modpack import is not implemented yet">Not supported yet</button>';
+  return `<article class="project-card"><div class="project-card-top"><div class="project-icon">${icon}</div><span class="project-type">${escapeHtml(project.projectType || 'MOD')}</span></div><h3>${escapeHtml(project.title)}</h3><p>${escapeHtml(project.description)}</p><div class="project-meta"><span>${escapeHtml(project.author)}</span><span>${formatNumber(project.downloads)} downloads</span></div><div class="project-card-bottom"><span>${escapeHtml(category)}</span>${action}</div></article>`;
 }
 
-async function installMod(projectId) {
+async function installMod(projectId, projectType = 'mod') {
   const instanceId = document.querySelector('#targetInstance')?.value || selectedInstanceId;
   const instance = state.instances.find((item) => item.id === instanceId);
   if (!instance) { toast('Create an instance before installing mods.', 'error'); return; }
   const button = document.querySelector(`[data-install-project="${CSS.escape(projectId)}"]`);
   if (button) { button.disabled = true; button.textContent = 'Installing…'; }
   const loader = loaderClass(instance.loader);
-  if (loader === 'vanilla') { toast('Choose Fabric, Forge, NeoForge or Quilt for this mod install.', 'error'); if (button) { button.disabled = false; button.textContent = 'Install'; } return; }
+  if (projectType === 'mod' && loader === 'vanilla') { toast('Choose Fabric, Forge, NeoForge or Quilt for this mod install.', 'error'); if (button) { button.disabled = false; button.textContent = 'Install'; } return; }
   try {
-    const minecraftVersion = document.querySelector('#versionFilter')?.value || instance.minecraftVersion;
-    const file = await call('modrinth_install', { projectId, instanceId, minecraftVersion, loader, });
-    toast(`${file.displayName} installed.`, 'success');
+    const selectedVersion = document.querySelector('#versionFilter')?.value || 'all';
+    const minecraftVersion = selectedVersion === 'all' ? instance.minecraftVersion : selectedVersion;
+    const file = await call('modrinth_install', { projectId, projectType, instanceId, minecraftVersion, loader: projectType === 'mod' ? loader : '' });
+    toast(`${file.displayName} installed to ${projectType === 'mod' ? 'mods' : projectType === 'shader' ? 'shaderpacks' : 'resourcepacks'}.`, 'success');
     logEvent(`Installed ${file.fileName} into ${instance.name}.`, 'INFO');
     if (activePage === 'mods') refreshMods();
     if (button) button.textContent = 'Installed';
@@ -483,66 +502,178 @@ async function refreshMods() {
   }
 }
 
-async function setupSkinViewer() {
-  const canvas = document.querySelector('#skinCanvas');
-  if (!canvas) return;
-  try {
-    // Load the 3D renderer only when the Avatar Studio is opened to keep startup lighter.
-    if (!SkinViewerClass) {
-      const skinModule = await import('skinview3d');
-      SkinViewerClass = skinModule.SkinViewer;
+function selectedProfileMode() {
+  return document.querySelector('input[name="profileMode"]:checked')?.value || state.localProfile?.profileMode || 'offline';
+}
+
+function paintFallbackAvatar(canvas, username) {
+  const context = canvas.getContext('2d');
+  context.imageSmoothingEnabled = false;
+  const hash = [...String(username || 'Player')].reduce((value, character) => ((value * 31) + character.charCodeAt(0)) >>> 0, 7);
+  const hair = ['#343337', '#51443d', '#77716b', '#29292d'][hash % 4];
+  const skin = ['#cda98e', '#e0b99a', '#b98f75', '#d2ad91'][Math.floor(hash / 7) % 4];
+  const eye = '#29282b';
+  const mouth = '#805b52';
+  const rows = [
+    'HHHHHHHH',
+    'HHHHHHHH',
+    'HHSSSSHH',
+    'HSSSSSSH',
+    'SESSSESS',
+    'SESSSESS',
+    'HSSSSSSH',
+    'SSSMSSSS',
+  ];
+  const colors = { H: hair, S: skin, E: eye, M: mouth };
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  for (let y = 0; y < 8; y += 1) {
+    for (let x = 0; x < 8; x += 1) {
+      const color = colors[rows[y][x]];
+      if (!color) continue;
+      context.fillStyle = color;
+      context.fillRect(x * 16, y * 16, 16, 16);
     }
-    if (!document.querySelector('#skinCanvas')) return;
-    if (viewer) { viewer.dispose?.(); viewer = null; }
-    viewer = new SkinViewerClass({ canvas, width: 420, height: 500, zoom: 0.78 });
-    viewer.autoRotate = true;
-    viewer.background = 0x171719;
-  } catch (error) {
-    toast(`3D skin viewer could not initialize: ${String(error)}`, 'error');
   }
 }
 
+async function renderSkinPortrait(skin) {
+  const root = document.querySelector('#skinPortrait');
+  if (!root) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const drawFallback = () => paintFallbackAvatar(canvas, skin.username);
+  if (skin.skinDataUrl) {
+    const image = new Image();
+    image.onload = () => {
+      const context = canvas.getContext('2d');
+      context.imageSmoothingEnabled = false;
+      context.clearRect(0, 0, 128, 128);
+      if (image.naturalWidth >= 64 && image.naturalHeight >= 32) {
+        context.drawImage(image, 8, 8, 8, 8, 0, 0, 128, 128);
+        if (image.naturalHeight >= 64) context.drawImage(image, 40, 8, 8, 8, 0, 0, 128, 128);
+      } else {
+        drawFallback();
+      }
+      root.replaceChildren(canvas);
+      setSidebarPortrait(canvas.toDataURL('image/png'), skin.username);
+    };
+    image.onerror = () => {
+      drawFallback();
+      root.replaceChildren(canvas);
+      setSidebarPortrait(canvas.toDataURL('image/png'), skin.username);
+    };
+    image.src = skin.skinDataUrl;
+  } else {
+    drawFallback();
+    root.replaceChildren(canvas);
+    setSidebarPortrait(canvas.toDataURL('image/png'), skin.username);
+  }
+}
+
+function setSidebarPortrait(dataUrl, username) {
+  activeSkinPreview = { ...(activeSkinPreview || {}), username, portraitDataUrl: dataUrl };
+  const avatar = document.querySelector('#sidebarAvatar');
+  if (avatar) avatar.innerHTML = `<img src="${dataUrl}" alt="${escapeHtml(username)} avatar"/>`;
+}
+
+async function lookupAndRenderAvatar(username, mode, button = null) {
+  if (!username) throw new Error('Enter a Minecraft username first.');
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Checking…';
+  }
+  try {
+    let skin;
+    if (isTauri) {
+      skin = await call('lookup_skin', { username, profileMode: mode });
+    } else if (mode === 'offline') {
+      skin = { username, uuid: '', model: 'default', skinDataUrl: '', profileMode: mode, source: 'offline-default' };
+    } else {
+      throw new Error('Online skin lookup is available in the desktop app.');
+    }
+    await renderSkinPortrait(skin);
+    const badge = document.querySelector('#skinModelBadge');
+    const details = document.querySelector('#skinDetails');
+    if (badge) badge.textContent = skin.source === 'mojang' ? 'PUBLIC SKIN' : 'LOCAL AVATAR';
+    if (details) {
+      const sourceText = skin.source === 'mojang'
+        ? (mode === 'offline' ? 'A public Mojang skin was found and is shown for this local profile.' : 'Resolved from the public Mojang profile service.')
+        : 'A public Mojang skin could not be retrieved. This offline-only name uses a local generated avatar.';
+      details.innerHTML = `<span class="detail-label">${mode === 'offline' ? 'OFFLINE PROFILE' : 'ONLINE USERNAME'}</span><strong>${escapeHtml(skin.username)}</strong><span>${escapeHtml(sourceText)}</span>${skin.uuid ? `<span>UUID ${escapeHtml(skin.uuid)}</span>` : ''}`;
+    }
+    state.localProfile.skinLookup = skin.username;
+    state.localProfile.profileMode = mode;
+    activeSkinPreview = { ...skin, portraitDataUrl: activeSkinPreview?.portraitDataUrl || '' };
+    if (isTauri) state = await call('set_local_profile', {
+      username: state.localProfile.username || 'Player',
+      skinLookup: skin.username,
+      profileMode: mode,
+    });
+    logEvent(`${skin.source === 'mojang' ? 'Loaded public skin' : 'Generated local offline avatar'} for ${skin.username}.`, 'INFO');
+    toast(skin.source === 'mojang' ? `Loaded ${skin.username}'s skin.` : `Created an offline avatar for ${skin.username}.`, 'success');
+    return skin;
+  } catch (error) {
+    const details = document.querySelector('#skinDetails');
+    if (details) details.innerHTML = `<span class="detail-label">LOOKUP FAILED</span><strong>Avatar unavailable</strong><span>${escapeHtml(String(error))}</span>`;
+    throw error;
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.innerHTML = `Find avatar ${icons.arrow}`;
+    }
+  }
+}
+
+async function setupAvatarPreview() {
+  const input = document.querySelector('#skinUsername');
+  if (!input) return;
+  const username = state.localProfile?.skinLookup || state.localProfile?.username || 'Player';
+  input.value = username;
+  const mode = state.localProfile?.profileMode === 'online' ? 'online' : 'offline';
+  const selector = document.querySelector(`input[name="profileMode"][value="${mode}"]`);
+  if (selector) selector.checked = true;
+  if (activeSkinPreview?.username?.toLowerCase() === username.toLowerCase() && activeSkinPreview?.profileMode === mode) {
+    await renderSkinPortrait(activeSkinPreview);
+    const badge = document.querySelector('#skinModelBadge');
+    if (badge) badge.textContent = activeSkinPreview.source === 'mojang' ? 'PUBLIC SKIN' : 'LOCAL AVATAR';
+    return;
+  }
+  try { await lookupAndRenderAvatar(username, mode); }
+  catch (error) { toast(String(error), 'error'); }
+}
 
 async function saveLocalProfile(event) {
   event.preventDefault();
   const username = document.querySelector('#localDisplayName')?.value?.trim() || '';
+  const mode = selectedProfileMode();
+  if (!/^[A-Za-z0-9_]{1,16}$/.test(username)) {
+    toast('Use 1–16 letters, numbers or underscores for the local name.', 'error');
+    return;
+  }
   try {
-    if (isTauri) state = await call('set_local_profile', { username, skinLookup: state.localProfile?.skinLookup || '' });
-    else state.localProfile.username = username;
-    const avatar = document.querySelector('.profile-avatar');
+    state.localProfile.username = username;
+    state.localProfile.profileMode = mode;
+    state.localProfile.skinLookup = username;
+    if (isTauri) state = await call('set_local_profile', { username, skinLookup: username, profileMode: mode });
     const name = document.querySelector('.profile-meta strong');
-    if (avatar) avatar.textContent = username.slice(0, 1).toUpperCase();
     if (name) name.textContent = username;
-    logEvent(`Saved local offline display identity: ${username}.`, 'INFO');
-    toast('Local display profile saved.', 'success');
+    const input = document.querySelector('#skinUsername');
+    if (input) input.value = username;
+    logEvent(`Saved local profile identity: ${username} (${mode}).`, 'INFO');
+    toast('Local profile saved.', 'success');
+    await lookupAndRenderAvatar(username, mode, document.querySelector('#skinLookupButton'));
   } catch (error) { toast(String(error), 'error'); }
 }
 
 async function runSkinLookup(event) {
-  event.preventDefault();
-  const input = document.querySelector('#skinUsername');
-  const button = document.querySelector('#skinLookupButton');
-  const username = input?.value?.trim() || '';
-  if (!username) { toast('Enter a Minecraft username first.', 'error'); return; }
-  button.disabled = true;
-  button.textContent = 'Looking up…';
+  event?.preventDefault();
+  const username = document.querySelector('#skinUsername')?.value?.trim() || '';
+  const mode = selectedProfileMode();
   try {
-    const skin = await call('lookup_skin', { username });
-    await setupSkinViewer();
-    if (!viewer) throw new Error('The 3D skin viewer is unavailable.');
-    await viewer.loadSkin(skin.skinDataUrl);
-    document.querySelector('#skinModelBadge').textContent = skin.model.toUpperCase() + ' MODEL';
-    document.querySelector('#skinDetails').innerHTML = `<span class="detail-label">PUBLIC PROFILE</span><strong>${escapeHtml(skin.username)}</strong><span>UUID ${escapeHtml(skin.uuid)}</span><span>Model · ${escapeHtml(skin.model === 'slim' ? 'Slim arms' : 'Classic arms')}</span>`;
-    state.localProfile.skinLookup = skin.username;
-    if (isTauri) state = await call('set_local_profile', { username: state.localProfile.username || 'Player', skinLookup: skin.username });
-    logEvent(`Loaded public skin texture for ${skin.username}.`, 'INFO');
-    toast(`Loaded ${skin.username}'s public skin.`, 'success');
+    await lookupAndRenderAvatar(username, mode, document.querySelector('#skinLookupButton'));
   } catch (error) {
     toast(String(error), 'error');
-    document.querySelector('#skinDetails').innerHTML = `<span class="detail-label">LOOKUP FAILED</span><strong>No profile loaded</strong><span>${escapeHtml(String(error))}</span>`;
-  } finally {
-    button.disabled = false;
-    button.innerHTML = `Load skin ${icons.arrow}`;
   }
 }
 
