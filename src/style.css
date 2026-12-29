@@ -482,3 +482,171 @@ body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after 
   scroll-behavior: auto !important;
   transition-duration: .01ms !important;
 }
+
+
+/* Frosted graphite surfaces. Neutral glass only, with no neon accents. */
+:root {
+  color-scheme: dark;
+  --glass-fill: rgba(25, 25, 28, .68);
+  --glass-fill-strong: rgba(31, 31, 34, .82);
+  --glass-line: rgba(226, 226, 232, .13);
+  --glass-line-soft: rgba(226, 226, 232, .075);
+  --glass-highlight: rgba(255, 255, 255, .055);
+  --glass-shadow: 0 18px 48px rgba(0, 0, 0, .24);
+}
+body {
+  background:
+    radial-gradient(ellipse at 82% 8%, rgba(205, 205, 215, .065), transparent 34rem),
+    radial-gradient(ellipse at 12% 94%, rgba(150, 150, 160, .045), transparent 30rem),
+    #0d0d0f;
+}
+.app-frame {
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .018), transparent 38%),
+    rgba(13, 13, 15, .78);
+}
+.sidebar {
+  position: relative;
+  z-index: 6;
+  background: rgba(18, 18, 20, .76);
+  border-right-color: var(--glass-line-soft);
+  box-shadow: 12px 0 38px rgba(0, 0, 0, .12), inset -1px 0 0 rgba(255, 255, 255, .025);
+  -webkit-backdrop-filter: blur(24px) saturate(125%);
+  backdrop-filter: blur(24px) saturate(125%);
+}
+.brand-mark, .profile-chip {
+  background: linear-gradient(145deg, rgba(255,255,255,.075), rgba(255,255,255,.018)), rgba(26,26,29,.7);
+  border-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.075), 0 8px 24px rgba(0,0,0,.12);
+}
+.topbar {
+  position: relative;
+  z-index: 5;
+  background: rgba(17, 17, 19, .64);
+  border-bottom-color: var(--glass-line-soft);
+  box-shadow: 0 8px 30px rgba(0,0,0,.08);
+  -webkit-backdrop-filter: blur(22px) saturate(130%);
+  backdrop-filter: blur(22px) saturate(130%);
+}
+.global-search, .auth-client-input, .input-with-button input, .search-main {
+  background: rgba(12, 12, 14, .52);
+  border-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.035);
+}
+.system-pill, .breadcrumb { text-shadow: 0 1px 8px rgba(0,0,0,.35); }
+.hero-panel {
+  background: linear-gradient(135deg, rgba(255,255,255,.085), rgba(255,255,255,.018) 58%), rgba(28,28,31,.64);
+  border-color: rgba(235,235,240,.19);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 rgba(255,255,255,.12);
+  -webkit-backdrop-filter: blur(20px) saturate(128%);
+  backdrop-filter: blur(20px) saturate(128%);
+}
+.hero-panel::before {
+  background: linear-gradient(115deg, rgba(255,255,255,.055), transparent 46%, rgba(255,255,255,.018));
+}
+.hero-panel::after {
+  background: linear-gradient(90deg, rgba(20,20,23,.12), rgba(12,12,14,.04));
+}
+.hero-mark { opacity: .9; filter: grayscale(1) contrast(.92) drop-shadow(0 18px 26px rgba(0,0,0,.2)); }
+.metric-card, .sub-panel, .discover-search-panel, .project-card, .instance-card,
+.avatar-stage, .avatar-controls, .console-panel, .settings-section,
+.selected-instance-bar, .mods-list, .about-strip, .security-card,
+.setting-card, .spotify-card, .quick-panel, .download-progress {
+  background: linear-gradient(145deg, rgba(255,255,255,.055), rgba(255,255,255,.012) 58%), var(--glass-fill);
+  border-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 14px 34px rgba(0,0,0,.13);
+  -webkit-backdrop-filter: blur(17px) saturate(122%);
+  backdrop-filter: blur(17px) saturate(122%);
+}
+.instance-card, .project-card {
+  transition: transform .22s cubic-bezier(.2,.7,.25,1), border-color .2s ease, box-shadow .2s ease, background .2s ease;
+}
+.instance-card:hover, .project-card:hover {
+  border-color: rgba(238,238,244,.23);
+  box-shadow: 0 18px 42px rgba(0,0,0,.24), inset 0 1px 0 rgba(255,255,255,.09);
+}
+.instance-art {
+  background-color: rgba(42,42,46,.76);
+  border-bottom-color: var(--glass-line-soft);
+}
+.instance-card-content { background: rgba(22,22,25,.42); }
+.nav-item.active {
+  background: linear-gradient(120deg, rgba(255,255,255,.095), rgba(255,255,255,.025));
+  border-color: rgba(255,255,255,.12);
+  box-shadow: inset 2px 0 0 #c6c6c9, inset 0 1px 0 rgba(255,255,255,.06);
+}
+.nav-item:hover, .profile-chip:hover, .icon-button:hover {
+  background-color: rgba(255,255,255,.075);
+  border-color: rgba(255,255,255,.17);
+}
+.button-primary {
+  background: linear-gradient(180deg, #e1e1e4, #bcbcc1);
+  border-color: rgba(255,255,255,.55);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.72), 0 8px 22px rgba(0,0,0,.2);
+}
+.button-primary:hover {
+  background: linear-gradient(180deg, #f1f1f2, #d0d0d3);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.84), 0 12px 26px rgba(0,0,0,.22);
+  transform: translateY(-1px);
+}
+.button-outline, .icon-button {
+  background: linear-gradient(145deg, rgba(255,255,255,.06), rgba(255,255,255,.012)), rgba(25,25,28,.54);
+  border-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.045);
+}
+.button-outline:hover, .icon-button:hover {
+  background: linear-gradient(145deg, rgba(255,255,255,.1), rgba(255,255,255,.025)), rgba(34,34,37,.7);
+  border-color: rgba(255,255,255,.2);
+}
+.search-main:focus-within, .global-search:focus-within, .input-with-button:focus-within input {
+  border-color: rgba(235,235,242,.3);
+  box-shadow: 0 0 0 3px rgba(220,220,228,.045), inset 0 1px 0 rgba(255,255,255,.06);
+}
+.filter-row select, .modal-card select, .modal-card input {
+  background: rgba(18,18,21,.78);
+  border-color: var(--glass-line);
+}
+.modal-backdrop { background: rgba(4,4,6,.58); -webkit-backdrop-filter: blur(15px) saturate(112%); backdrop-filter: blur(15px) saturate(112%); }
+.modal-card {
+  background: linear-gradient(145deg, rgba(255,255,255,.09), rgba(255,255,255,.018) 55%), rgba(23,23,26,.88);
+  border-color: rgba(255,255,255,.18);
+  box-shadow: 0 28px 90px rgba(0,0,0,.54), inset 0 1px 0 rgba(255,255,255,.1);
+  -webkit-backdrop-filter: blur(24px) saturate(130%);
+  backdrop-filter: blur(24px) saturate(130%);
+}
+.toast {
+  background: linear-gradient(145deg, rgba(255,255,255,.085), rgba(255,255,255,.012)), rgba(30,30,33,.88);
+  border-color: rgba(255,255,255,.16);
+  -webkit-backdrop-filter: blur(18px) saturate(120%);
+  backdrop-filter: blur(18px) saturate(120%);
+}
+.download-progress {
+  background: linear-gradient(145deg, rgba(255,255,255,.095), rgba(255,255,255,.025)), rgba(23,23,26,.9);
+  border-color: rgba(255,255,255,.18);
+}
+.profile-mode-switch { background: rgba(10,10,12,.46); border-color: var(--glass-line); }
+.mode-option input:checked + span { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.17); }
+.skin-portrait-frame, .avatar-controls { border-color: var(--glass-line); }
+@supports not ((backdrop-filter: blur(1px))) {
+  .sidebar, .topbar, .metric-card, .sub-panel, .discover-search-panel, .project-card,
+  .instance-card, .avatar-stage, .avatar-controls, .console-panel, .settings-section,
+  .selected-instance-bar, .mods-list, .about-strip, .security-card, .setting-card,
+  .modal-card, .toast, .download-progress {
+    background-color: #1b1b1e;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar, .topbar, .hero-panel, .metric-card, .sub-panel, .discover-search-panel,
+  .project-card, .instance-card, .avatar-stage, .avatar-controls, .console-panel,
+  .settings-section, .selected-instance-bar, .mods-list, .about-strip {
+    transition: border-color .2s ease, background-color .2s ease, box-shadow .2s ease;
+  }
+  .hero-mark-wrap { animation: slick-mark-float 8s ease-in-out infinite; }
+  @keyframes slick-mark-float {
+    0%, 100% { transform: translateY(-53%); }
+    50% { transform: translateY(calc(-53% - 5px)); }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-mark-wrap { animation: none !important; }
+}
