@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { listen } from '@tauri-apps/api/event';
 import './style.css';
 
 const isTauri = Boolean(window.__TAURI_INTERNALS__);
@@ -42,6 +43,10 @@ let audioOscillator = null;
 let audioGain = null;
 let audioPanner = null;
 let modalOpen = false;
+let minecraftAccount = null;
+let installationStatuses = Object.create(null);
+let authPolling = false;
+let minecraftProgressUnlisten = null;
 
 const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -129,7 +134,7 @@ function shell() {
           ${navItem('settings', 'Settings')}
         </nav>
         <div class="sidebar-spacer"></div>
-        <div class="sidebar-footnote"><span class="status-dot"></span><span>LOCAL WORKSPACE</span><span class="footnote-version">0.1.0</span></div>
+        <div class="sidebar-footnote"><span class="status-dot"></span><span>LOCAL WORKSPACE</span><span class="footnote-version">0.4.0</span></div>
         <button class="profile-chip" data-page="appearance">
           <span class="profile-avatar" id="sidebarAvatar">${sidebarAvatarMarkup()}</span>
           <span class="profile-meta"><strong>${escapeHtml(state.localProfile?.username || 'Player')}</strong><small>Local profile</small></span>
@@ -151,6 +156,11 @@ function shell() {
         </header>
         <section id="pageContent" class="page-content"></section>
       </main>
+    </div>
+    <div id="downloadProgress" class="download-progress is-hidden" role="status" aria-live="polite">
+      <div class="download-progress-head"><strong id="downloadProgressTitle">Preparing Minecraft</strong><span id="downloadProgressPercent">0%</span></div>
+      <div class="download-progress-track"><span id="downloadProgressFill"></span></div>
+      <div id="downloadProgressDetail" class="download-progress-detail">Connecting to Mojang…</div>
     </div>
     <div id="modalRoot"></div>
     <div id="toastRegion" class="toast-region" aria-live="polite"></div>
@@ -212,6 +222,12 @@ function pageHeading(eyebrow, title, description, action = '') {
 
 function instanceCard(instance, compact = false) {
   const selected = instance.id === selectedInstanceId;
+  const status = installationStatuses[instance.id];
+  const supported = instance.loader === 'Vanilla';
+  const ready = Boolean(status?.installed);
+  const statusLabel = !supported ? 'LOADER PENDING' : status ? (ready ? 'READY' : 'NOT READY') : 'CHECKING';
+  const statusTone = ready ? 'is-ready' : status ? 'is-missing' : '';
+  const statusTitle = status?.error || (ready ? 'Game files, libraries, assets and Java runtime are present.' : `${status?.missingFiles ?? 'Some'} required files are missing. Install or repair the official game files before launching.`);
   return `<article class="instance-card ${selected ? 'selected' : ''} ${compact ? 'compact' : ''}" data-instance="${escapeHtml(instance.id)}">
     <div class="instance-art art-${loaderClass(instance.loader)}">
       <div class="art-grid"></div><span class="art-version">${escapeHtml(instance.minecraftVersion)}</span>
@@ -219,10 +235,11 @@ function instanceCard(instance, compact = false) {
       <span class="art-loader">${escapeHtml(instance.loader)}</span>
     </div>
     <div class="instance-card-content">
-      <div class="instance-name-row"><h3>${escapeHtml(instance.name)}</h3><span class="instance-status">PROFILE</span></div>
+      <div class="instance-name-row"><h3>${escapeHtml(instance.name)}</h3><span class="instance-status ${statusTone}" title="${escapeHtml(statusTitle)}">${escapeHtml(statusLabel)}</span></div>
       <div class="instance-subline">Minecraft ${escapeHtml(instance.minecraftVersion)} <span>·</span> ${escapeHtml(instance.loader)}</div>
       <div class="instance-card-actions">
-        <button class="button button-primary button-small" data-action="launch" data-id="${escapeHtml(instance.id)}">${icons.play}<span>Launch</span></button>
+        <button class="button button-primary button-small" data-action="launch" data-id="${escapeHtml(instance.id)}" ${supported && status && !ready ? 'disabled title="Install the game files before launching."' : ''}>${icons.play}<span>Launch</span></button>
+        <button class="button button-outline button-small" data-action="install-game" data-id="${escapeHtml(instance.id)}" ${!supported ? 'disabled title="This loader needs its own installer integration."' : ''}>${!supported ? 'Loader pending' : ready ? 'Repair' : 'Install / Repair'}</button>
         <button class="icon-button" title="Open instance folder" data-action="folder" data-id="${escapeHtml(instance.id)}">${icons.folder}</button>
         <button class="icon-button" title="Manage mods" data-action="manage" data-id="${escapeHtml(instance.id)}">${icons.mods}</button>
       </div>
@@ -237,18 +254,18 @@ function renderHome() {
       <div class="eyebrow hero-eyebrow"><span class="eyebrow-line"></span> YOUR WORKSPACE</div>
       <h1>Make room<br/>for <em>the next world.</em></h1>
       <p>Your Minecraft setups, content and tools. Kept in one considered place.</p>
-      <div class="hero-actions"><button class="button button-primary" data-action="launch" data-id="${escapeHtml(instance.id)}">${icons.play} Launch ${escapeHtml(instance.name)}</button><button class="button button-quiet" data-page="instances">View library ${icons.arrow}</button></div>
+      <div class="hero-actions"><button class="button button-primary" data-action="launch" data-id="${escapeHtml(instance.id)}" ${instance.loader === 'Vanilla' && installationStatuses[instance.id] && !installationStatuses[instance.id].installed ? 'disabled title="Install the game files before launching."' : ''}>${icons.play} Launch ${escapeHtml(instance.name)}</button><button class="button button-quiet" data-page="instances">View library ${icons.arrow}</button></div>
       <div class="hero-footnote"><span class="status-dot"></span> LAST SELECTED <b>${escapeHtml(instance.minecraftVersion)} / ${escapeHtml(instance.loader)}</b></div>
     </div>` : `
     <div class="hero-copy">
       <div class="eyebrow hero-eyebrow"><span class="eyebrow-line"></span> YOUR WORKSPACE</div>
       <h1>Make room<br/>for <em>the next world.</em></h1>
-      <p>A considered home for Minecraft instances, mods and your own setup.</p>
+      <p>A considered home for Minecraft versions, game files and your own setup.</p>
       <div class="hero-actions"><button class="button button-primary" data-action="create-instance">${icons.plus} Create your first instance</button><button class="button button-quiet" data-page="discover">Explore content ${icons.arrow}</button></div>
       <div class="hero-footnote"><span class="status-dot"></span> LOCAL PROFILE <b>${escapeHtml(state.localProfile?.username || 'Player')}</b></div>
     </div>`;
   return `
-    ${pageHeading(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase(), 'Good evening.', 'A focused space for your Minecraft setup.', '<span class="heading-meta">SLICKLAUNCHER <b>0.1.0</b></span>')}
+    ${pageHeading(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase(), 'Good evening.', 'A focused space for your Minecraft setup.', '<span class="heading-meta">SLICKLAUNCHER <b>0.4.0</b></span>')}
     <section class="hero-panel">
       <div class="hero-grain"></div>
       ${readyHero}
@@ -266,17 +283,17 @@ function renderHome() {
       <div class="empty-library"><div class="empty-mark">${icons.instances}</div><div><h3>Your library starts here.</h3><p>Create an instance profile to organise your game version, loader and installed content.</p></div><button class="button button-outline" data-action="create-instance">${icons.plus} New instance</button></div>`}
     <div class="lower-grid">
       <section class="sub-panel now-playing-panel"><div class="panel-topline"><span class="eyebrow">LISTENING SPACE</span><span class="small-status">NOT CONNECTED</span></div><div class="spotify-row"><div class="spotify-art">${icons.music}</div><div class="spotify-copy"><strong>Spotify connection</strong><span>Track metadata can be connected with your own Spotify app credentials.</span></div><button class="icon-button" data-page="audio">${icons.arrow}</button></div><div class="mini-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></section>
-      <section class="sub-panel quick-panel"><div class="panel-topline"><span class="eyebrow">QUICK ACCESS</span><span class="panel-index">02 / 02</span></div><button class="quick-link" data-page="discover"><span class="quick-icon">${icons.discover}</span><span><b>Browse Modrinth</b><small>Mods, shaders and packs</small></span>${icons.arrow}</button><button class="quick-link" data-page="appearance"><span class="quick-icon">${icons.avatar}</span><span><b>Avatar studio</b><small>Preview a public Minecraft skin</small></span>${icons.arrow}</button></section>
+      <section class="sub-panel quick-panel"><div class="panel-topline"><span class="eyebrow">QUICK ACCESS</span><span class="panel-index">02 / 02</span></div><button class="quick-link" data-page="discover"><span class="quick-icon">${icons.discover}</span><span><b>Browse Modrinth</b><small>Shaders and resource packs</small></span>${icons.arrow}</button><button class="quick-link" data-page="appearance"><span class="quick-icon">${icons.avatar}</span><span><b>Avatar studio</b><small>Preview a public Minecraft skin</small></span>${icons.arrow}</button></section>
     </div>`;
 }
 
 function renderInstances() {
-  return `${pageHeading('LIBRARY / 01', 'Instances', 'Keep each version, loader and content set in its own workspace.', `<button class="button button-primary" data-action="create-instance">${icons.plus} New instance</button>`)}
+  return `${pageHeading('LIBRARY / 01', 'Instances', 'Keep each vanilla game version and its content in a separate workspace.', `<button class="button button-primary" data-action="create-instance">${icons.plus} New instance</button>`)}
     ${state.instances.length ? `<div class="library-toolbar"><span>${state.instances.length} LOCAL PROFILE${state.instances.length === 1 ? '' : 'S'}</span><span class="toolbar-note">Profiles and folders are stored on this device.</span></div><div class="instance-grid instance-grid-large">${state.instances.map((item) => instanceCard(item)).join('')}</div>` : `<div class="empty-state"><div class="empty-mark large">${icons.instances}</div><div class="eyebrow">A CLEAN START</div><h2>No instances yet.</h2><p>Create a profile to prepare folders for mods, screenshots, saves and logs. A game installation and official sign-in are separate steps.</p><button class="button button-primary" data-action="create-instance">${icons.plus} Create instance</button></div>`}`;
 }
 
 function renderDiscover() {
-  return `${pageHeading('MARKETPLACE / 02', 'Discover', 'Browse public Modrinth projects and install compatible files into an instance.', '<span class="provider-pill"><span class="provider-dot"></span> MODRINTH API</span>')}
+  return `${pageHeading('MARKETPLACE / 02', 'Discover', 'Browse Modrinth. Shader packs and resource packs can be installed now; mod-loader and modpack installation are still in development.', '<span class="provider-pill"><span class="provider-dot"></span> MODRINTH API</span>')}
     <section class="discover-search-panel">
       <div class="search-main">${icons.search}<input id="modSearch" type="search" placeholder="Search mods, shaders or resource packs..." autocomplete="off"/><button id="runSearch" class="button button-primary">Search ${icons.arrow}</button></div>
       <div class="filter-row"><label>TYPE<select id="projectType"><option value="mod">Mods</option><option value="shader">Shaders</option><option value="resourcepack">Resource packs</option><option value="modpack">Modpacks</option></select></label><label>LOADER<select id="loaderFilter"><option value="fabric">Fabric</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option><option value="quilt">Quilt</option><option value="all">All loaders</option></select></label><label>GAME VERSION<select id="versionFilter"><option>1.21.4</option><option>1.21.1</option><option>1.20.1</option><option>1.19.2</option><option value="all">All versions</option></select></label><label>INSTALL TO<select id="targetInstance">${state.instances.length ? state.instances.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === selectedInstanceId ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('') : '<option value="">Create an instance first</option>'}</select></label></div>
@@ -317,10 +334,16 @@ function renderConsole() {
 }
 
 function renderSettings() {
-  return `${pageHeading('SYSTEM / 07', 'Settings', 'Configure local preferences and review the launcher’s current capabilities.', '')}
-    <div class="settings-layout"><section class="settings-section"><div class="settings-title"><div class="eyebrow">PERFORMANCE</div><h2>Memory allocation</h2><p>A saved preference for the future official game-launch pipeline.</p></div><div class="setting-card"><label for="ramAllocation">ALLOCATED MEMORY <b id="ramValue">${state.preferences?.ramGb || 4} GB</b></label><input id="ramAllocation" type="range" min="2" max="16" step="1" value="${state.preferences?.ramGb || 4}"/><div class="range-hints"><span>2 GB</span><span>16 GB</span></div></div><div class="setting-card setting-toggle"><div><strong>Reduce motion</strong><span>Use fewer interface transitions.</span></div><input id="reduceMotion" type="checkbox" ${state.preferences?.reduceMotion ? 'checked' : ''}/></div><div class="setting-card setting-toggle"><div><strong>Compact layout</strong><span>Reduce spacing in lists and cards.</span></div><input id="compactMode" type="checkbox" ${state.preferences?.compactMode ? 'checked' : ''}/></div></section>
-      <section class="settings-section"><div class="settings-title"><div class="eyebrow">ACCOUNT & SECURITY</div><h2>Authentication</h2><p>Offline profiles are local display identities, not authentication tokens.</p></div><div class="security-card"><div class="security-icon">${icons.shield}</div><div><strong>Official sign-in not connected</strong><p>Game launching must use Microsoft/Xbox/Minecraft ownership verification and official game assets. This starter does not fake sessions or bypass ownership.</p></div><span class="small-status">NOT CONNECTED</span></div><div class="security-card"><div class="security-icon">${icons.folder}</div><div><strong>Local data</strong><p>Settings and instance folders are stored in the operating system’s application data directory.</p></div><span class="small-status">ON DEVICE</span></div></section></div>
-    <div class="about-strip"><img src="/assets-logo.png" alt=""/><div><strong>SlickLauncher</strong><span>Rust + Tauri 2 · Build 0.1.0 · Graphite edition</span></div><span class="about-license">EARLY ACCESS / SOURCE AVAILABLE</span></div>`;
+  const clientId = localStorage.getItem('slicklauncher.microsoftClientId') || '';
+  const accountBlock = minecraftAccount
+    ? `<div class="security-card"><div class="security-icon">${icons.shield}</div><div><strong>${escapeHtml(minecraftAccount.username)}</strong><p>Microsoft account verified with Minecraft Java Edition entitlement. The game token is held in memory only for this app session.</p></div><span class="small-status">CONNECTED</span></div><button class="button button-outline" id="signOutMinecraft" type="button">Sign out</button>`
+    : `<div class="security-card"><div class="security-icon">${icons.shield}</div><div><strong>No Minecraft account connected</strong><p>Use a Microsoft account that owns Minecraft: Java Edition. SlickLauncher verifies Xbox access and the Java Edition entitlement before game launch.</p></div><span class="small-status">NOT CONNECTED</span></div>
+      <label class="auth-client-label" for="microsoftClientId">MICROSOFT ENTRA CLIENT ID</label><input id="microsoftClientId" class="auth-client-input" value="${escapeHtml(clientId)}" placeholder="Application (client) ID" autocomplete="off" spellcheck="false"/><button class="button button-primary" id="signInMinecraft" type="button">Sign in with Microsoft ${icons.arrow}</button>
+      <p class="auth-help">SlickLauncher needs its own public-client app registration. Create an app in Microsoft Entra, enable public client/device-code flow, allow personal Microsoft accounts, then paste its Application (client) ID here. The ID is not a password. Do not paste a client secret.</p>`;
+  return `${pageHeading('SYSTEM / 07', 'Settings', 'Configure local preferences and connect an eligible Minecraft account.', '')}
+    <div class="settings-layout"><section class="settings-section"><div class="settings-title"><div class="eyebrow">PERFORMANCE</div><h2>Memory allocation</h2><p>Maximum Java heap memory for Minecraft. Leave memory for Windows and other applications.</p></div><div class="setting-card"><label for="ramAllocation">ALLOCATED MEMORY <b id="ramValue">${state.preferences?.ramGb || 4} GB</b></label><input id="ramAllocation" type="range" min="2" max="16" step="1" value="${state.preferences?.ramGb || 4}"/><div class="range-hints"><span>2 GB</span><span>16 GB</span></div></div><div class="setting-card setting-toggle"><div><strong>Reduce motion</strong><span>Use fewer interface transitions.</span></div><input id="reduceMotion" type="checkbox" ${state.preferences?.reduceMotion ? 'checked' : ''}/></div><div class="setting-card setting-toggle"><div><strong>Compact layout</strong><span>Reduce spacing in lists and cards.</span></div><input id="compactMode" type="checkbox" ${state.preferences?.compactMode ? 'checked' : ''}/></div></section>
+      <section class="settings-section"><div class="settings-title"><div class="eyebrow">ACCOUNT & SECURITY</div><h2>Minecraft account</h2><p>Device-code sign-in. Your Microsoft password is entered only on Microsoft's own website.</p></div><div class="auth-account-panel">${accountBlock}<div id="authStatus" class="auth-status" aria-live="polite"></div></div><div class="security-card"><div class="security-icon">${icons.folder}</div><div><strong>Local game files</strong><p>Minecraft versions, libraries, assets and Java runtimes are stored under SlickLauncher's application data folder. Game access tokens are not saved to disk.</p></div><span class="small-status">ON DEVICE</span></div></section></div>
+    <div class="about-strip"><img src="/assets-logo.png" alt=""/><div><strong>SlickLauncher</strong><span>Rust + Tauri 2 · Build 0.4.0 · Graphite edition</span></div><span class="about-license">EARLY ACCESS / SOURCE AVAILABLE</span></div>`;
 }
 
 function renderPage() {
@@ -342,8 +365,34 @@ function bindPageEvents() {
     const action = button.dataset.action;
     if (action === 'create-instance') openCreateModal();
     if (action === 'launch') {
-      try { await call('launch_instance', { instanceId: button.dataset.id }); }
-      catch (error) { toast(String(error), 'info'); logEvent('Launch blocked: official authentication pipeline is not connected.', 'WARN'); }
+      button.disabled = true;
+      try {
+        const message = await call('launch_minecraft_instance', { instanceId: button.dataset.id, ramGb: Number(state.preferences?.ramGb || 4) });
+        logEvent(message, 'INFO');
+        toast('Minecraft is starting.', 'success');
+      } catch (error) { toast(String(error), 'error'); logEvent(`Launch failed: ${String(error)}`, 'ERROR'); await refreshInstallationStatus(button.dataset.id); renderPage(); }
+      finally { button.disabled = false; }
+    }
+    if (action === 'install-game') {
+      const instance = state.instances.find((item) => item.id === button.dataset.id);
+      if (!instance) return;
+      button.disabled = true;
+      const previous = button.textContent;
+      button.textContent = 'Installing…';
+      try {
+        const result = await call('download_minecraft_instance', { instanceId: instance.id });
+        logEvent(`Installed Minecraft ${result.version}; Java ${result.runtimeMajor}; ${result.filesChecked} game files checked.`, 'INFO');
+        toast(`Minecraft ${result.version} is installed and verified.`, 'success');
+        await refreshInstallationStatus(instance.id);
+        renderPage();
+      } catch (error) {
+        logEvent(`Minecraft install failed: ${String(error)}`, 'ERROR');
+        toast(String(error), 'error');
+        hideMinecraftProgress();
+      } finally {
+        button.disabled = false;
+        button.textContent = previous;
+      }
     }
     if (action === 'folder') {
       try { await call('open_instance_folder', { instanceId: button.dataset.id }); toast('Instance folder opened.', 'success'); }
@@ -356,6 +405,7 @@ function bindPageEvents() {
     if (event.target.closest('button')) return;
     selectedInstanceId = card.dataset.instance;
     renderPage();
+    void refreshInstallationStatus(selectedInstanceId).then(() => renderPage());
   }));
   const create = document.querySelector('#createInstanceInline');
   create?.addEventListener('click', openCreateModal);
@@ -370,12 +420,13 @@ function bindPageEvents() {
 function openCreateModal() {
   const root = document.querySelector('#modalRoot');
   modalOpen = true;
-  root.innerHTML = `<div class="modal-backdrop" id="modalBackdrop"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-top"><span class="eyebrow">NEW WORKSPACE</span><button class="icon-button" id="modalClose" aria-label="Close">${icons.close}</button></div><h2 id="modalTitle">Create an instance.</h2><p>Prepare a separate folder structure for this Minecraft setup.</p><form id="createInstanceForm"><label>INSTANCE NAME<input name="name" maxlength="48" required value="My Minecraft setup"/></label><div class="modal-form-row"><label>MINECRAFT VERSION<input name="minecraftVersion" maxlength="16" required value="1.21.4"/></label><label>LOADER<select name="loader"><option>Fabric</option><option>Vanilla</option><option>Forge</option><option>NeoForge</option><option>Quilt</option></select></label></div><div class="modal-note">This creates local folders and metadata. It does not download the Minecraft game or authenticate an account.</div><div class="modal-actions"><button type="button" class="button button-quiet" id="modalCancel">Cancel</button><button type="submit" class="button button-primary" id="createSubmit">Create profile ${icons.arrow}</button></div></form></section></div>`;
+  root.innerHTML = `<div class="modal-backdrop" id="modalBackdrop"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-top"><span class="eyebrow">NEW WORKSPACE</span><button class="icon-button" id="modalClose" aria-label="Close">${icons.close}</button></div><h2 id="modalTitle">Create an instance.</h2><p>Prepare a separate folder structure for this Minecraft setup.</p><form id="createInstanceForm"><label>INSTANCE NAME<input name="name" maxlength="48" required value="My Minecraft setup"/></label><div class="modal-form-row"><label>MINECRAFT VERSION<select name="minecraftVersion" id="minecraftVersionSelect" required><option value="1.21.4">Loading official versions…</option></select></label><label>LOADER<select name="loader"><option>Vanilla</option><option disabled>Fabric · coming later</option><option disabled>Forge · coming later</option><option disabled>NeoForge · coming later</option><option disabled>Quilt · coming later</option></select></label></div><div class="modal-note">Vanilla is currently the supported game profile. Install the official game files, then sign in with an eligible Microsoft account before launching. Mod-loader support is still in development.</div><div class="modal-actions"><button type="button" class="button button-quiet" id="modalCancel">Cancel</button><button type="submit" class="button button-primary" id="createSubmit">Create profile ${icons.arrow}</button></div></form></section></div>`;
   document.querySelector('#modalClose')?.addEventListener('click', closeModal);
   document.querySelector('#modalCancel')?.addEventListener('click', closeModal);
   document.querySelector('#modalBackdrop')?.addEventListener('click', (event) => { if (event.target.id === 'modalBackdrop') closeModal(); });
   document.querySelector('#createInstanceForm')?.addEventListener('submit', createInstance);
   document.querySelector('input[name="name"]')?.focus();
+  loadMinecraftVersionOptions();
 }
 
 function closeModal() {
@@ -390,7 +441,7 @@ async function createInstance(event) {
   const args = {
     name: String(form.get('name') || '').trim(),
     minecraftVersion: String(form.get('minecraftVersion') || '').trim(),
-    loader: String(form.get('loader') || 'Fabric'),
+    loader: String(form.get('loader') || 'Vanilla'),
   };
   const submit = document.querySelector('#createSubmit');
   submit.disabled = true;
@@ -405,6 +456,8 @@ async function createInstance(event) {
     logEvent(`Created instance profile: ${args.name}`, 'INFO');
     closeModal();
     shell();
+    await refreshInstallationStatus(selectedInstanceId);
+    renderPage();
     toast('Instance profile created.', 'success');
   } catch (error) {
     toast(String(error), 'error');
@@ -442,10 +495,12 @@ async function runModrinthSearch() {
 function projectCard(project) {
   const icon = project.iconUrl ? `<img src="${escapeHtml(project.iconUrl)}" alt="" loading="lazy"/>` : '<span class="project-placeholder">' + icons.mods + '</span>';
   const category = project.categories?.slice(0, 2).join(' · ') || project.projectType;
-  const installable = project.projectType !== 'modpack';
+  const installable = project.projectType === 'shader' || project.projectType === 'resourcepack';
   const action = installable
     ? `<button class="button button-outline button-small" data-install-project="${escapeHtml(project.projectId)}" data-project-type="${escapeHtml(project.projectType)}">Install ${icons.arrow}</button>`
-    : '<button class="button button-outline button-small" disabled title="Modpack import is not implemented yet">Not supported yet</button>';
+    : project.projectType === 'mod'
+      ? '<button class="button button-outline button-small" disabled title="Fabric/Forge/NeoForge/Quilt installation is not implemented yet">Loader pending</button>'
+      : '<button class="button button-outline button-small" disabled title="Modpack import is not implemented yet">Not supported yet</button>';
   return `<article class="project-card"><div class="project-card-top"><div class="project-icon">${icon}</div><span class="project-type">${escapeHtml(project.projectType || 'MOD')}</span></div><h3>${escapeHtml(project.title)}</h3><p>${escapeHtml(project.description)}</p><div class="project-meta"><span>${escapeHtml(project.author)}</span><span>${formatNumber(project.downloads)} downloads</span></div><div class="project-card-bottom"><span>${escapeHtml(category)}</span>${action}</div></article>`;
 }
 
@@ -705,6 +760,141 @@ function bindSettings() {
   ram?.addEventListener('change', save);
   document.querySelector('#reduceMotion')?.addEventListener('change', save);
   document.querySelector('#compactMode')?.addEventListener('change', save);
+  document.querySelector('#signInMinecraft')?.addEventListener('click', startMicrosoftSignIn);
+  document.querySelector('#signOutMinecraft')?.addEventListener('click', signOutMinecraft);
+}
+
+async function refreshInstallationStatus(instanceId) {
+  const instance = state.instances.find((item) => item.id === instanceId);
+  if (!instance) return;
+  if (instance.loader !== 'Vanilla') {
+    installationStatuses[instanceId] = { installed: false, missingFiles: 0, error: 'Mod-loader installer integration is not available yet.' };
+    return;
+  }
+  try {
+    installationStatuses[instanceId] = await call('get_installation_status', { instanceId });
+  } catch (error) {
+    installationStatuses[instanceId] = { installed: false, missingFiles: 0, error: String(error) };
+  }
+}
+
+async function refreshInstallationStatuses() {
+  if (!isTauri || !state.instances.length) {
+    installationStatuses = Object.create(null);
+    if (activePage) renderPage();
+    return;
+  }
+  // Avoid stat'ing every asset for every profile during startup. Check the selected
+  // profile plus the two most recent profiles; other profiles are checked on selection.
+  const targets = [...new Set([selectedInstanceId, ...state.instances.slice(0, 2).map((item) => item.id)].filter(Boolean))];
+  await Promise.all(targets.map((id) => refreshInstallationStatus(id)));
+  renderPage();
+}
+
+async function loadMinecraftVersionOptions() {
+  const select = document.querySelector('#minecraftVersionSelect');
+  if (!select || !isTauri) return;
+  try {
+    const versions = await call('get_minecraft_versions');
+    const releases = versions.filter((version) => version.versionType === 'release');
+    const snapshots = versions.filter((version) => version.versionType === 'snapshot');
+    const latest = releases[0]?.id || versions[0]?.id || '1.21.4';
+    const option = (version) => `<option value="${escapeHtml(version.id)}">${escapeHtml(version.id)} · ${escapeHtml(version.versionType)}</option>`;
+    select.innerHTML = `<optgroup label="Latest releases">${releases.map(option).join('')}</optgroup>${snapshots.length ? `<optgroup label="Snapshots">${snapshots.map(option).join('')}</optgroup>` : ''}`;
+    select.value = latest;
+  } catch (error) {
+    select.innerHTML = '<option value="1.21.4">1.21.4 · fallback</option>';
+    toast(`Could not load Mojang version list: ${String(error)}`, 'error');
+  }
+}
+
+async function startMicrosoftSignIn() {
+  if (authPolling) return;
+  const clientId = document.querySelector('#microsoftClientId')?.value?.trim() || '';
+  const status = document.querySelector('#authStatus');
+  if (clientId.length < 8) { toast('Enter the Microsoft Entra Application (client) ID first.', 'error'); return; }
+  localStorage.setItem('slicklauncher.microsoftClientId', clientId);
+  const button = document.querySelector('#signInMinecraft');
+  if (button) { button.disabled = true; button.textContent = 'Starting sign-in…'; }
+  try {
+    const device = await call('begin_microsoft_sign_in', { clientId });
+    await call('open_microsoft_verification_page');
+    modalOpen = true;
+    document.querySelector('#modalRoot').innerHTML = `<div class="modal-backdrop" id="authBackdrop"><section class="modal-card auth-device-modal" role="dialog" aria-modal="true" aria-labelledby="authDeviceTitle"><div class="modal-top"><span class="eyebrow">MICROSOFT DEVICE SIGN-IN</span><button class="icon-button" id="authDeviceClose" aria-label="Close">${icons.close}</button></div><h2 id="authDeviceTitle">Confirm this device.</h2><p>Microsoft's verification page has opened. Enter this one-time code there, then approve SlickLauncher.</p><div class="device-code" id="deviceCode">${escapeHtml(device.userCode)}</div><button class="button button-outline full-button" id="copyDeviceCode" type="button">Copy verification code</button><div class="auth-waiting" id="authWaiting">Waiting for Microsoft approval…</div><div class="modal-actions"><button type="button" class="button button-quiet" id="cancelDeviceAuth">Cancel</button></div></section></div>`;
+    document.querySelector('#authDeviceClose')?.addEventListener('click', cancelMicrosoftSignIn);
+    document.querySelector('#cancelDeviceAuth')?.addEventListener('click', cancelMicrosoftSignIn);
+    document.querySelector('#copyDeviceCode')?.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(device.userCode); toast('Verification code copied.', 'success'); }
+      catch { toast('Clipboard access is unavailable.', 'error'); }
+    });
+    authPolling = true;
+    const expiresAt = Date.now() + device.expiresIn * 1000;
+    let pollInterval = device.interval;
+    while (authPolling && Date.now() < expiresAt) {
+      await new Promise((resolve) => setTimeout(resolve, pollInterval * 1000));
+      if (!authPolling) break;
+      const result = await call('poll_microsoft_sign_in', { clientId, deviceCode: device.deviceCode });
+      if (result.status === 'authenticated') {
+        minecraftAccount = result.account;
+        authPolling = false;
+        closeModal();
+        renderPage();
+        logEvent(`Authenticated Minecraft Java Edition account: ${minecraftAccount.username}.`, 'INFO');
+        toast(`Connected ${minecraftAccount.username}.`, 'success');
+        return;
+      }
+      const waiting = document.querySelector('#authWaiting');
+      if (waiting) waiting.textContent = result.message || 'Waiting for Microsoft approval…';
+      pollInterval = Math.max(pollInterval, Number(result.pollAfterSeconds || pollInterval));
+    }
+    if (authPolling) throw new Error('The Microsoft sign-in code expired. Start again.');
+  } catch (error) {
+    authPolling = false;
+    closeModal();
+    toast(String(error), 'error');
+    logEvent(`Microsoft sign-in failed: ${String(error)}`, 'ERROR');
+  } finally {
+    const current = document.querySelector('#signInMinecraft');
+    if (current) { current.disabled = false; current.innerHTML = `Sign in with Microsoft ${icons.arrow}`; }
+  }
+}
+
+function cancelMicrosoftSignIn() {
+  authPolling = false;
+  closeModal();
+}
+
+async function signOutMinecraft() {
+  try {
+    await call('microsoft_sign_out');
+    minecraftAccount = null;
+    renderPage();
+    logEvent('Signed out of Minecraft account.', 'INFO');
+    toast('Minecraft account disconnected.', 'success');
+  } catch (error) { toast(String(error), 'error'); }
+}
+
+function showMinecraftProgress(payload) {
+  const panel = document.querySelector('#downloadProgress');
+  if (!panel) return;
+  panel.classList.remove('is-hidden');
+  const phaseNames = { manifest: 'Checking version', metadata: 'Preparing version', client: 'Downloading game', libraries: 'Downloading libraries', assets: 'Downloading assets', java: 'Installing Java', complete: 'Installation complete' };
+  document.querySelector('#downloadProgressTitle').textContent = phaseNames[payload.phase] || 'Installing Minecraft';
+  document.querySelector('#downloadProgressPercent').textContent = `${payload.percent || 0}%`;
+  document.querySelector('#downloadProgressFill').style.width = `${payload.percent || 0}%`;
+  document.querySelector('#downloadProgressDetail').textContent = payload.detail || 'Working…';
+  if (payload.phase === 'complete') window.setTimeout(hideMinecraftProgress, 2600);
+}
+
+function hideMinecraftProgress() {
+  document.querySelector('#downloadProgress')?.classList.add('is-hidden');
+}
+
+async function bindMinecraftEvents() {
+  if (!isTauri || minecraftProgressUnlisten) return;
+  try {
+    minecraftProgressUnlisten = await listen('minecraft-progress', (event) => showMinecraftProgress(event.payload || {}));
+  } catch (error) { logEvent(`Could not subscribe to download progress: ${String(error)}`, 'WARN'); }
 }
 
 function bindAudio() {
@@ -744,7 +934,13 @@ async function playTestTone() {
 
 async function initialize() {
   await loadState();
+  if (isTauri) {
+    try { minecraftAccount = await call('get_minecraft_account'); }
+    catch (error) { logEvent(`Account status unavailable: ${String(error)}`, 'WARN'); }
+    await bindMinecraftEvents();
+  }
   shell();
+  if (isTauri && state.instances.length) void refreshInstallationStatuses();
   logEvent('SlickLauncher interface initialized.', 'INFO');
   logEvent(isTauri ? 'Rust native bridge ready.' : 'Browser preview mode active; native commands are disabled.', 'INFO');
   document.body.classList.toggle('reduce-motion', Boolean(state.preferences?.reduceMotion));

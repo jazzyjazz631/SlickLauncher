@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "SlickLauncher",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "identifier": "dev.slicklauncher.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -39,7 +39,7 @@
       "icons/icon.ico"
     ],
     "category": "Game",
-    "shortDescription": "A refined Minecraft launcher workspace",
-    "longDescription": "SlickLauncher is a Rust-backed Minecraft launcher workspace with local instance management, Modrinth content discovery and skin preview tools."
+    "shortDescription": "A Rust-powered Minecraft Java launcher",
+    "longDescription": "SlickLauncher installs official Minecraft Java versions, libraries, assets and Mojang Java runtimes, verifies downloads, and launches Vanilla instances after Microsoft account and game entitlement checks."
   }
 }

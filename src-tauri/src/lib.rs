@@ -2,6 +2,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use reqwest::header::USER_AGENT;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha1::{Digest, Sha1};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -10,7 +11,9 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
-const APP_USER_AGENT: &str = "SlickLauncher/0.1.0 (desktop launcher)";
+mod minecraft;
+
+const APP_USER_AGENT: &str = "SlickLauncher/0.4.0 (desktop launcher)";
 const MAX_DOWNLOAD_BYTES: usize = 100 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,7 +120,7 @@ fn data_file(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(root.join("slicklauncher.json"))
 }
 
-fn instance_root(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn instance_root(app: &AppHandle) -> Result<PathBuf, String> {
     let root = app
         .path()
         .app_data_dir()
@@ -127,7 +130,7 @@ fn instance_root(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(root)
 }
 
-fn load_state(app: &AppHandle) -> Result<LauncherState, String> {
+pub(crate) fn load_state(app: &AppHandle) -> Result<LauncherState, String> {
     let path = data_file(app)?;
     if !path.exists() {
         let state = LauncherState::default();
@@ -166,7 +169,7 @@ fn safe_component(input: &str) -> String {
     }
 }
 
-fn validate_instance_id(id: &str) -> Result<(), String> {
+pub(crate) fn validate_instance_id(id: &str) -> Result<(), String> {
     if id.is_empty() || id.len() > 80 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err("Invalid instance identifier.".to_string());
     }
@@ -189,8 +192,12 @@ fn create_instance(
     if trimmed_name.is_empty() || trimmed_name.len() > 48 {
         return Err("Give the instance a name between 1 and 48 characters.".to_string());
     }
-    if minecraft_version.trim().is_empty() || minecraft_version.len() > 16 {
-        return Err("Enter a valid Minecraft version label.".to_string());
+    if minecraft_version.trim().is_empty()
+        || minecraft_version.len() > 32
+        || !minecraft_version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        || minecraft_version.contains("..")
+    {
+        return Err("Enter a valid Minecraft version identifier.".to_string());
     }
     let allowed_loaders = ["Vanilla", "Fabric", "Forge", "NeoForge", "Quilt"];
     if !allowed_loaders.contains(&loader.as_str()) {
@@ -367,8 +374,12 @@ async fn modrinth_install(
     if project_type == "mod" && !allowed_loaders.contains(&loader.as_str()) {
         return Err("Choose Fabric, Forge, NeoForge or Quilt to install a mod.".to_string());
     }
-    if minecraft_version.is_empty() || minecraft_version.len() > 16 {
-        return Err("Invalid Minecraft version.".to_string());
+    if minecraft_version.is_empty()
+        || minecraft_version.len() > 32
+        || !minecraft_version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        || minecraft_version.contains("..")
+    {
+        return Err("Invalid Minecraft version identifier.".to_string());
     }
 
     let state = load_state(&app)?;
@@ -405,10 +416,11 @@ async fn modrinth_install(
     let file_name = selected["filename"].as_str().ok_or_else(|| "The selected file has no filename.".to_string())?;
     let path_name = Path::new(file_name).file_name().and_then(|name| name.to_str()).ok_or_else(|| "Invalid download filename.".to_string())?;
     let expected_extension = if project_type == "mod" { ".jar" } else { ".zip" };
-    if path_name != file_name || !file_name.to_ascii_lowercase().ends_with(expected_extension) {
-        return Err(format!("The selected file is not a valid {expected_extension} file for this content type."));
+    if path_name != file_name || file_name.contains('/') || file_name.contains('\\') || !file_name.to_ascii_lowercase().ends_with(expected_extension) {
+        return Err(format!("The selected file is not a safe {expected_extension} filename for this content type."));
     }
-    if selected["size"].as_u64().unwrap_or(0) > MAX_DOWNLOAD_BYTES as u64 {
+    let expected_size = selected["size"].as_u64().unwrap_or(0);
+    if expected_size > MAX_DOWNLOAD_BYTES as u64 {
         return Err("This file is larger than the 100 MB install limit.".to_string());
     }
 
@@ -421,6 +433,15 @@ async fn modrinth_install(
     if bytes.len() > MAX_DOWNLOAD_BYTES {
         return Err("This file is larger than the 100 MB install limit.".to_string());
     }
+    if expected_size != 0 && bytes.len() as u64 != expected_size {
+        return Err("The downloaded content size did not match Modrinth's metadata.".to_string());
+    }
+    if let Some(expected_hash) = selected["hashes"]["sha1"].as_str() {
+        let actual_hash = format!("{:x}", Sha1::digest(&bytes));
+        if !actual_hash.eq_ignore_ascii_case(expected_hash) {
+            return Err("The downloaded content failed SHA-1 verification.".to_string());
+        }
+    }
 
     let target_dir = instance_root(&app)?.join(&instance_id).join(target_folder);
     fs::create_dir_all(&target_dir).map_err(|error| format!("Could not create {target_folder} folder: {error}"))?;
@@ -428,7 +449,12 @@ async fn modrinth_install(
     if target.exists() {
         return Err("This file is already installed in the selected instance.".to_string());
     }
-    fs::write(&target, &bytes).map_err(|error| format!("Could not write downloaded file: {error}"))?;
+    let temporary = target_dir.join(format!("{file_name}.{}.{}.slick-part", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()));
+    fs::write(&temporary, &bytes).map_err(|error| format!("Could not write temporary content file: {error}"))?;
+    if let Err(error) = fs::rename(&temporary, &target) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("Could not activate downloaded content file: {error}"));
+    }
 
     let display_name = file_name
         .trim_end_matches(expected_extension)
@@ -657,11 +683,6 @@ async fn lookup_skin(username: String, profile_mode: String) -> Result<SkinLooku
     }
 }
 
-#[tauri::command]
-fn launch_instance(_app: AppHandle, _instance_id: String) -> Result<(), String> {
-    Err("Launching is not enabled in this starter build. It must be connected to Microsoft's official sign-in flow and verified Minecraft game assets first. SlickLauncher does not spoof accounts or bypass ownership checks.".to_string())
-}
-
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -675,7 +696,15 @@ pub fn run() {
             list_instance_mods,
             toggle_mod,
             lookup_skin,
-            launch_instance
+            minecraft::get_minecraft_versions,
+            minecraft::get_installation_status,
+            minecraft::download_minecraft_instance,
+            minecraft::get_minecraft_account,
+            minecraft::microsoft_sign_out,
+            minecraft::begin_microsoft_sign_in,
+            minecraft::open_microsoft_verification_page,
+            minecraft::poll_microsoft_sign_in,
+            minecraft::launch_minecraft_instance
         ])
         .run(tauri::generate_context!())
         .expect("error while running SlickLauncher");

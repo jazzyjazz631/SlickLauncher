@@ -185,7 +185,9 @@ button:disabled { opacity: .46; cursor: not-allowed !important; }
 .instance-card-content { padding: 13px 13px 12px; }
 .instance-name-row { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
 .instance-name-row h3 { margin: 0; overflow: hidden; color: #e7e7e8; font-size: 11px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-.instance-status { color: #76767c; font-size: 7px; font-weight: 750; letter-spacing: .1em; }
+.instance-status { color: #76767c; font-size: 7px; font-weight: 750; letter-spacing: .1em; white-space: nowrap; }
+.instance-status.is-ready { color: #aab8ad; }
+.instance-status.is-missing { color: #96939a; }
 .instance-subline { margin-top: 5px; color: #818187; font-size: 9px; }
 .instance-subline span { padding: 0 3px; color: #55555a; }
 .instance-card-actions { display: flex; align-items: center; gap: 6px; margin-top: 13px; }
@@ -402,4 +404,38 @@ body.compact-mode .page-content { padding-top: 21px; }.compact-mode .metric-card
   .selected-instance-bar { flex-wrap: wrap; }.selected-instance-bar .button { margin-left: 46px; }
   .mods-list-head { display: none; }.mod-row { grid-template-columns: 30px minmax(0,1fr) 50px 34px; gap: 7px; padding: 10px; }.mod-status { display: none; }
   .modal-form-row { grid-template-columns: 1fr; }
+}
+
+
+/* Minecraft install and account controls */
+.download-progress {
+  position: fixed; z-index: 45; left: 235px; bottom: 20px; width: min(390px, calc(100vw - 270px));
+  padding: 14px 15px 13px; border: 1px solid #444448; border-radius: 10px;
+  background: #1b1b1e; box-shadow: 0 16px 42px #00000066; color: #e7e7e9;
+}
+.download-progress.is-hidden { display: none; }
+.download-progress-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; font-size: 10px; }
+.download-progress-head strong { font-weight: 620; }
+.download-progress-head span { color: #c4c4c8; font-variant-numeric: tabular-nums; }
+.download-progress-track { height: 5px; margin-top: 10px; overflow: hidden; border-radius: 20px; background: #343438; }
+.download-progress-track span { display: block; width: 0; height: 100%; background: #b7b7bb; transition: width .18s ease; }
+.download-progress-detail { margin-top: 8px; color: #8c8c92; font-size: 8px; line-height: 1.4; overflow-wrap: anywhere; }
+.auth-account-panel { display: flex; flex-direction: column; gap: 11px; }
+.auth-account-panel .security-card { margin: 0; }
+.auth-client-label { display: block; margin: 16px 0 7px; color: #8b8b91; font-size: 8px; letter-spacing: .12em; font-weight: 650; }
+.auth-client-input { display: block; width: 100%; min-height: 38px; margin-bottom: 10px; padding: 0 11px; border: 1px solid #39393e; border-radius: 6px; outline: none; background: #171719; color: #e2e2e5; font: inherit; font-size: 10px; }
+.auth-client-input:focus { border-color: #77777e; }
+.auth-help { margin: 10px 0 0; color: #818188; font-size: 9px; line-height: 1.6; }
+.auth-status { color: #b8b8bd; font-size: 9px; line-height: 1.5; }
+.auth-device-modal { width: min(430px, 100%); }
+.device-code { display: grid; place-items: center; min-height: 67px; margin: 12px 0; border: 1px solid #4b4b50; border-radius: 8px; background: #222225; color: #f0f0f2; font-size: 25px; font-weight: 720; letter-spacing: .2em; font-variant-numeric: tabular-nums; }
+.auth-waiting { margin-top: 13px; color: #aaaab0; font-size: 9px; line-height: 1.5; }
+.instance-card-actions { flex-wrap: wrap; }
+.instance-card-actions .button { min-height: 29px; }
+@media (max-width: 900px) {
+  .download-progress { left: 83px; width: min(390px, calc(100vw - 105px)); bottom: 12px; }
+}
+@media (max-width: 620px) {
+  .download-progress { left: 68px; width: calc(100vw - 82px); }
+  .instance-card-actions { gap: 6px; }
 }
