@@ -11,7 +11,7 @@
   </p>
 </div>
 
-SlickLauncher is an independent desktop launcher project built around a restrained interface inspired by its monochrome pixel-art logo. Rust handles game installation, downloads, file validation, mod-loader installation and process launching. Tauri 2 connects the native backend to a lightweight Vite frontend. The visual system uses graphite surfaces, soft silver borders and subtle motion. It intentionally avoids neon styling.
+SlickLauncher is an independent desktop launcher project built around a restrained interface inspired by its monochrome pixel-art logo. Rust handles game installation, downloads, file validation, mod-loader installation and process launching. Tauri 2 connects the native backend to a lightweight Vite frontend. The visual system uses graphite surfaces, soft silver borders, translucent frosted-glass panels, restrained blur and subtle motion. It intentionally avoids neon styling.
 
 > **Development status:** SlickLauncher installs official Minecraft Java versions and has installer integrations for Vanilla, Fabric, Forge, NeoForge and Quilt. It can search Modrinth, install compatible mods and required dependencies, manage shader and resource packs, and import supported Modrinth `.mrpack` client packs. This is still an early-development launcher. Read [Feature support](#feature-support) and [Known limitations](#known-limitations) before using it as your primary launcher.
 
@@ -36,7 +36,8 @@ SlickLauncher is an independent desktop launcher project built around a restrain
 | Shader and resource-pack management | Available | Installs, lists, enables and disables ZIP files in their dedicated instance folders. |
 | Avatar Studio | Available | Looks up a public Minecraft skin by username and displays a crisp 2D pixel portrait. |
 | Offline display profile | Available | Local display identity and fallback portrait only. It is not a Minecraft authentication mode. |
-| Interface animation | Available | Small CSS transitions and page/card entrance motion. Reduced-motion preferences are respected. |
+| Offline single-player launch | Limited | An already verified Microsoft account can launch installed local profiles while its authenticated session remains active in the app. A new sign-in still requires a connection. This is not cracked authentication. |
+| Interface and glass styling | Available | Frosted graphite surfaces, restrained blur, subtle card movement and page transitions. Reduced-motion preferences are respected. |
 | Audio Lab | Preview only | Local stereo-panning test tone. It does not change system-wide output. |
 | Spotify and lyrics | Not implemented | Requires Spotify OAuth and a separate lyrics provider. |
 | Modrinth modpack import | Implemented, awaiting CI build verification | Imports supported `.mrpack` client packs, required files and overrides with path and checksum validation. |
@@ -85,11 +86,11 @@ After sign-in, SlickLauncher exchanges the Microsoft token through Xbox Live and
 
 **Token handling:** the Minecraft access token is kept in application memory only and is not written to the launcher settings file. You will need to sign in again after closing and reopening SlickLauncher. Refresh-token persistence and secure operating-system credential storage are not implemented yet.
 
-An offline profile is a local launcher display name. It does not create an authenticated Minecraft session, bypass account ownership or enable online multiplayer. If a username has no public Mojang profile, Avatar Studio uses a local fallback portrait instead of inventing a real skin.
+An offline display profile is a local launcher name and avatar only. It does not create an authenticated Minecraft session, bypass account ownership or enable online multiplayer. After a successful Microsoft sign-in, installed single-player profiles can still be started while that verified session remains active in the current app session. SlickLauncher does not provide cracked authentication or session spoofing. If a username has no public Mojang profile, Avatar Studio uses a local fallback portrait instead of inventing a real skin.
 
 ## Upstream projects and APIs
 
-SlickLauncher uses published metadata services and installer distributions from upstream projects. It does not copy their launcher source code into this repository.
+SlickLauncher uses published metadata services and installer distributions from upstream projects. It does not copy their launcher source code into this repository. The older [CustomMC-Launcher](https://github.com/Kakumi/CustomMC-Launcher) project was reviewed as a historical feature and architecture reference. SlickLauncher remains a Rust and Tauri application and does not bundle CustomMC-Launcher source, assets or JAR dependencies. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 - [Mojang Java version manifest and launcher metadata](https://piston-meta.mojang.com/mc/game/version_manifest_v2.json)
 - [Fabric Meta API and source repository](https://github.com/FabricMC/fabric-meta)
@@ -104,7 +105,7 @@ Installer JARs and downloaded mod files remain the work of their respective publ
 
 - **Desktop runtime:** [Tauri 2](https://v2.tauri.app/)
 - **Native backend:** Rust
-- **Frontend:** Vite 8, vanilla JavaScript and CSS
+- **Frontend:** Vite 8, vanilla JavaScript and CSS with frosted-glass surfaces
 - **Networking:** `reqwest` with Rustls TLS
 - **Archive handling:** `zip` crate for native library extraction
 - **Community catalogue:** [Modrinth API](https://docs.modrinth.com/)
@@ -173,7 +174,7 @@ git push origin v0.6.0
 
 ## Known limitations
 
-- Cracked authentication, session spoofing and ownership-check bypasses are not supported. Offline profile names are for local display only.
+- Cracked authentication, session spoofing and ownership-check bypasses are not supported. Offline profile names are for local display only. Limited offline single-player launch is available only after Microsoft account and Java Edition entitlement verification in the current app session.
 - Modrinth `.mrpack` import is supported for packs whose required client files have direct downloads from allow-listed hosts. Common overrides are applied first, followed by client overrides. Optional files are skipped rather than silently selected. CurseForge-only references without direct URLs still require manual installation. A pack that pins a loader version must match the installed loader profile. Pack entries that depend on an external host outside the allow-list or do not provide a direct download URL must be installed manually.
 - CurseForge is not connected. The current marketplace provider is Modrinth.
 - Loader installer versions are selected from upstream stable or recommended metadata. Modpacks that require a specific loader build may require a compatible loader profile to be installed first.

@@ -16,3 +16,9 @@ SlickLauncher is an independent application. It retrieves version metadata, inst
 Downloaded mods, resource packs, shader packs and installer JARs are distributed by their publishers. Their own licensing, terms and redistribution conditions apply. SlickLauncher does not grant rights to third-party content.
 
 The project currently has no top-level `LICENSE` file. No license for SlickLauncher should be inferred from the licenses of its dependencies or upstream metadata providers.
+
+## CustomMC-Launcher
+
+Reference: https://github.com/Kakumi/CustomMC-Launcher
+
+The project was reviewed for historical Minecraft launcher feature ideas such as account setup, memory configuration, update flow and launcher organization. SlickLauncher does not copy or bundle its Java source files, images, fonts, JAR files or launcher libraries. It remains an independent Rust and Tauri implementation. The CustomMC-Launcher README includes an informal redistribution statement, but the repository does not include a separate license file. No rights to its bundled dependencies or assets are assumed by SlickLauncher.
