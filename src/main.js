@@ -134,7 +134,7 @@ function shell() {
           ${navItem('settings', 'Settings')}
         </nav>
         <div class="sidebar-spacer"></div>
-        <div class="sidebar-footnote"><span class="status-dot"></span><span>LOCAL WORKSPACE</span><span class="footnote-version">0.4.0</span></div>
+        <div class="sidebar-footnote"><span class="status-dot"></span><span>LOCAL WORKSPACE</span><span class="footnote-version">0.6.0</span></div>
         <button class="profile-chip" data-page="appearance">
           <span class="profile-avatar" id="sidebarAvatar">${sidebarAvatarMarkup()}</span>
           <span class="profile-meta"><strong>${escapeHtml(state.localProfile?.username || 'Player')}</strong><small>Local profile</small></span>
@@ -223,9 +223,9 @@ function pageHeading(eyebrow, title, description, action = '') {
 function instanceCard(instance, compact = false) {
   const selected = instance.id === selectedInstanceId;
   const status = installationStatuses[instance.id];
-  const supported = instance.loader === 'Vanilla';
+  const supported = ['Vanilla', 'Fabric', 'Forge', 'NeoForge', 'Quilt'].includes(instance.loader);
   const ready = Boolean(status?.installed);
-  const statusLabel = !supported ? 'LOADER PENDING' : status ? (ready ? 'READY' : 'NOT READY') : 'CHECKING';
+  const statusLabel = status ? (ready ? 'READY' : 'NOT READY') : 'CHECKING';
   const statusTone = ready ? 'is-ready' : status ? 'is-missing' : '';
   const statusTitle = status?.error || (ready ? 'Game files, libraries, assets and Java runtime are present.' : `${status?.missingFiles ?? 'Some'} required files are missing. Install or repair the official game files before launching.`);
   return `<article class="instance-card ${selected ? 'selected' : ''} ${compact ? 'compact' : ''}" data-instance="${escapeHtml(instance.id)}">
@@ -238,8 +238,8 @@ function instanceCard(instance, compact = false) {
       <div class="instance-name-row"><h3>${escapeHtml(instance.name)}</h3><span class="instance-status ${statusTone}" title="${escapeHtml(statusTitle)}">${escapeHtml(statusLabel)}</span></div>
       <div class="instance-subline">Minecraft ${escapeHtml(instance.minecraftVersion)} <span>·</span> ${escapeHtml(instance.loader)}</div>
       <div class="instance-card-actions">
-        <button class="button button-primary button-small" data-action="launch" data-id="${escapeHtml(instance.id)}" ${supported && status && !ready ? 'disabled title="Install the game files before launching."' : ''}>${icons.play}<span>Launch</span></button>
-        <button class="button button-outline button-small" data-action="install-game" data-id="${escapeHtml(instance.id)}" ${!supported ? 'disabled title="This loader needs its own installer integration."' : ''}>${!supported ? 'Loader pending' : ready ? 'Repair' : 'Install / Repair'}</button>
+        <button class="button button-primary button-small" data-action="launch" data-id="${escapeHtml(instance.id)}" ${status && !ready ? 'disabled title="Install or repair the game files before launching."' : ''}>${icons.play}<span>Launch</span></button>
+        <button class="button button-outline button-small" data-action="install-game" data-id="${escapeHtml(instance.id)}" ${!supported ? 'disabled title="Unsupported loader profile."' : ''}>${ready ? 'Repair' : 'Install / Repair'}</button>
         <button class="icon-button" title="Open instance folder" data-action="folder" data-id="${escapeHtml(instance.id)}">${icons.folder}</button>
         <button class="icon-button" title="Manage mods" data-action="manage" data-id="${escapeHtml(instance.id)}">${icons.mods}</button>
       </div>
@@ -254,7 +254,7 @@ function renderHome() {
       <div class="eyebrow hero-eyebrow"><span class="eyebrow-line"></span> YOUR WORKSPACE</div>
       <h1>Make room<br/>for <em>the next world.</em></h1>
       <p>Your Minecraft setups, content and tools. Kept in one considered place.</p>
-      <div class="hero-actions"><button class="button button-primary" data-action="launch" data-id="${escapeHtml(instance.id)}" ${instance.loader === 'Vanilla' && installationStatuses[instance.id] && !installationStatuses[instance.id].installed ? 'disabled title="Install the game files before launching."' : ''}>${icons.play} Launch ${escapeHtml(instance.name)}</button><button class="button button-quiet" data-page="instances">View library ${icons.arrow}</button></div>
+      <div class="hero-actions"><button class="button button-primary" data-action="launch" data-id="${escapeHtml(instance.id)}" ${installationStatuses[instance.id] && !installationStatuses[instance.id].installed ? 'disabled title="Install or repair the game files before launching."' : ''}>${icons.play} Launch ${escapeHtml(instance.name)}</button><button class="button button-quiet" data-page="instances">View library ${icons.arrow}</button></div>
       <div class="hero-footnote"><span class="status-dot"></span> LAST SELECTED <b>${escapeHtml(instance.minecraftVersion)} / ${escapeHtml(instance.loader)}</b></div>
     </div>` : `
     <div class="hero-copy">
@@ -265,7 +265,7 @@ function renderHome() {
       <div class="hero-footnote"><span class="status-dot"></span> LOCAL PROFILE <b>${escapeHtml(state.localProfile?.username || 'Player')}</b></div>
     </div>`;
   return `
-    ${pageHeading(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase(), 'Good evening.', 'A focused space for your Minecraft setup.', '<span class="heading-meta">SLICKLAUNCHER <b>0.4.0</b></span>')}
+    ${pageHeading(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase(), 'Good evening.', 'A focused space for your Minecraft setup.', '<span class="heading-meta">SLICKLAUNCHER <b>0.6.0</b></span>')}
     <section class="hero-panel">
       <div class="hero-grain"></div>
       ${readyHero}
@@ -274,7 +274,7 @@ function renderHome() {
     </section>
     <div class="metric-row">
       <div class="metric-card"><span class="metric-label">INSTANCES</span><div class="metric-value">${String(state.instances.length).padStart(2, '0')}<small> profiles</small></div><div class="metric-foot">Stored locally on this device</div></div>
-      <div class="metric-card"><span class="metric-label">CONTENT</span><div class="metric-value">${String(currentMods.length).padStart(2, '0')}<small> mods</small></div><div class="metric-foot">Across the selected profile</div></div>
+      <div class="metric-card"><span class="metric-label">CONTENT FILES</span><div class="metric-value">${String(currentMods.length).padStart(2, '0')}<small> files</small></div><div class="metric-foot">Mods, shaders and resource packs</div></div>
       <div class="metric-card"><span class="metric-label">MEMORY ALLOCATION</span><div class="metric-value">${state.preferences?.ramGb || 4}<small> GB</small></div><div class="metric-foot">Configured launcher preference</div></div>
       <div class="metric-card metric-card-status"><span class="metric-label">APP STATUS</span><div class="metric-value metric-status"><i></i> Ready</div><div class="metric-foot">Native Rust workspace</div></div>
     </div>
@@ -283,29 +283,33 @@ function renderHome() {
       <div class="empty-library"><div class="empty-mark">${icons.instances}</div><div><h3>Your library starts here.</h3><p>Create an instance profile to organise your game version, loader and installed content.</p></div><button class="button button-outline" data-action="create-instance">${icons.plus} New instance</button></div>`}
     <div class="lower-grid">
       <section class="sub-panel now-playing-panel"><div class="panel-topline"><span class="eyebrow">LISTENING SPACE</span><span class="small-status">NOT CONNECTED</span></div><div class="spotify-row"><div class="spotify-art">${icons.music}</div><div class="spotify-copy"><strong>Spotify connection</strong><span>Track metadata can be connected with your own Spotify app credentials.</span></div><button class="icon-button" data-page="audio">${icons.arrow}</button></div><div class="mini-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></section>
-      <section class="sub-panel quick-panel"><div class="panel-topline"><span class="eyebrow">QUICK ACCESS</span><span class="panel-index">02 / 02</span></div><button class="quick-link" data-page="discover"><span class="quick-icon">${icons.discover}</span><span><b>Browse Modrinth</b><small>Shaders and resource packs</small></span>${icons.arrow}</button><button class="quick-link" data-page="appearance"><span class="quick-icon">${icons.avatar}</span><span><b>Avatar studio</b><small>Preview a public Minecraft skin</small></span>${icons.arrow}</button></section>
+      <section class="sub-panel quick-panel"><div class="panel-topline"><span class="eyebrow">QUICK ACCESS</span><span class="panel-index">02 / 02</span></div><button class="quick-link" data-page="discover"><span class="quick-icon">${icons.discover}</span><span><b>Browse Modrinth</b><small>Mods, shaders and resource packs</small></span>${icons.arrow}</button><button class="quick-link" data-page="appearance"><span class="quick-icon">${icons.avatar}</span><span><b>Avatar studio</b><small>Preview a public Minecraft skin</small></span>${icons.arrow}</button></section>
     </div>`;
 }
 
 function renderInstances() {
-  return `${pageHeading('LIBRARY / 01', 'Instances', 'Keep each vanilla game version and its content in a separate workspace.', `<button class="button button-primary" data-action="create-instance">${icons.plus} New instance</button>`)}
-    ${state.instances.length ? `<div class="library-toolbar"><span>${state.instances.length} LOCAL PROFILE${state.instances.length === 1 ? '' : 'S'}</span><span class="toolbar-note">Profiles and folders are stored on this device.</span></div><div class="instance-grid instance-grid-large">${state.instances.map((item) => instanceCard(item)).join('')}</div>` : `<div class="empty-state"><div class="empty-mark large">${icons.instances}</div><div class="eyebrow">A CLEAN START</div><h2>No instances yet.</h2><p>Create a profile to prepare folders for mods, screenshots, saves and logs. A game installation and official sign-in are separate steps.</p><button class="button button-primary" data-action="create-instance">${icons.plus} Create instance</button></div>`}`;
+  return `${pageHeading('LIBRARY / 01', 'Instances', 'Keep each game version, mod loader and its content in an isolated workspace.', `<button class="button button-primary" data-action="create-instance">${icons.plus} New instance</button>`)}
+    ${state.instances.length ? `<div class="library-toolbar"><span>${state.instances.length} LOCAL PROFILE${state.instances.length === 1 ? '' : 'S'}</span><span class="toolbar-note">Profiles and folders are stored on this device.</span></div><div class="instance-grid instance-grid-large">${state.instances.map((item) => instanceCard(item)).join('')}</div>` : `<div class="empty-state"><div class="empty-mark large">${icons.instances}</div><div class="eyebrow">A CLEAN START</div><h2>No instances yet.</h2><p>Create a profile for Vanilla, Fabric, Forge, NeoForge or Quilt. Game installation and Microsoft sign-in are separate steps.</p><button class="button button-primary" data-action="create-instance">${icons.plus} Create instance</button></div>`}`;
 }
 
 function renderDiscover() {
-  return `${pageHeading('MARKETPLACE / 02', 'Discover', 'Browse Modrinth. Shader packs and resource packs can be installed now; mod-loader and modpack installation are still in development.', '<span class="provider-pill"><span class="provider-dot"></span> MODRINTH API</span>')}
+  const instance = selectedInstance();
+  const currentVersion = instance?.minecraftVersion || '1.21.4';
+  const currentLoader = instance && instance.loader !== 'Vanilla' ? loaderClass(instance.loader) : 'all';
+  const versionOptions = [...new Set([currentVersion, '1.21.4', '1.21.1', '1.20.1', '1.19.2', 'all'])];
+  return `${pageHeading('MARKETPLACE / 02', 'Discover', 'Browse Modrinth mods, shaders and resource packs. Install compatible content directly into an isolated instance.', '<span class="provider-pill"><span class="provider-dot"></span> MODRINTH API</span>')}
     <section class="discover-search-panel">
       <div class="search-main">${icons.search}<input id="modSearch" type="search" placeholder="Search mods, shaders or resource packs..." autocomplete="off"/><button id="runSearch" class="button button-primary">Search ${icons.arrow}</button></div>
-      <div class="filter-row"><label>TYPE<select id="projectType"><option value="mod">Mods</option><option value="shader">Shaders</option><option value="resourcepack">Resource packs</option><option value="modpack">Modpacks</option></select></label><label>LOADER<select id="loaderFilter"><option value="fabric">Fabric</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option><option value="quilt">Quilt</option><option value="all">All loaders</option></select></label><label>GAME VERSION<select id="versionFilter"><option>1.21.4</option><option>1.21.1</option><option>1.20.1</option><option>1.19.2</option><option value="all">All versions</option></select></label><label>INSTALL TO<select id="targetInstance">${state.instances.length ? state.instances.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === selectedInstanceId ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('') : '<option value="">Create an instance first</option>'}</select></label></div>
+      <div class="filter-row"><label>TYPE<select id="projectType"><option value="mod">Mods</option><option value="shader">Shaders</option><option value="resourcepack">Resource packs</option><option value="modpack">Modpacks</option></select></label><label>LOADER<select id="loaderFilter"><option value="fabric" ${currentLoader === 'fabric' ? 'selected' : ''}>Fabric</option><option value="forge" ${currentLoader === 'forge' ? 'selected' : ''}>Forge</option><option value="neoforge" ${currentLoader === 'neoforge' ? 'selected' : ''}>NeoForge</option><option value="quilt" ${currentLoader === 'quilt' ? 'selected' : ''}>Quilt</option><option value="all" ${currentLoader === 'all' ? 'selected' : ''}>All loaders</option></select></label><label>GAME VERSION<select id="versionFilter">${versionOptions.map((version) => `<option value="${escapeHtml(version)}" ${version === currentVersion ? 'selected' : ''}>${escapeHtml(version === 'all' ? 'All versions' : version)}</option>`).join('')}</select></label><label>INSTALL TO<select id="targetInstance">${state.instances.length ? state.instances.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === selectedInstanceId ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('') : '<option value="">Create an instance first</option>'}</select></label></div>
+      <p class="catalogue-note">For mods, the game version and loader filters must match the selected instance. Required dependencies install automatically. Modpacks require their compatible loader to be installed first.</p>
     </section>
     <div class="result-toolbar"><div><div class="eyebrow">PROJECT CATALOGUE</div><h2 id="resultTitle">Popular community projects</h2></div><span id="resultCount" class="result-count">WAITING FOR SEARCH</span></div>
-    <div id="projectResults" class="project-grid"><div class="search-empty"><div class="empty-mark">${icons.discover}</div><h3>Find something useful.</h3><p>Search the Modrinth catalogue. Results are filtered by the selected Minecraft version and loader.</p></div></div>`;
+    <div id="projectResults" class="project-grid"><div class="search-empty"><div class="empty-mark">${icons.discover}</div><h3>Find something useful.</h3><p>Search compatible mods, shaders and resource packs from Modrinth.</p></div></div>`;
 }
-
 function renderMods() {
   const instance = selectedInstance();
-  return `${pageHeading('INSTANCE TOOLS / 03', 'Content manager', 'Enable, disable and inspect the mod files inside an instance.', `<button class="button button-outline" data-page="discover">${icons.plus} Browse content</button>`)}
-    ${instance ? `<div class="selected-instance-bar"><div class="instance-mini-mark">${icons.instances}</div><div><span class="eyebrow">SELECTED INSTANCE</span><strong>${escapeHtml(instance.name)}</strong><small>Minecraft ${escapeHtml(instance.minecraftVersion)} · ${escapeHtml(instance.loader)}</small></div><button class="button button-quiet" data-page="instances">Change instance ${icons.arrow}</button></div><div class="mods-toolbar"><div><h2>Installed mods</h2><p>File toggles rename the mod to <code>.jar.disabled</code>; the file is not deleted.</p></div><button class="button button-outline button-small" data-action="refresh-mods">Refresh list</button></div><div id="modsList" class="mods-list"><div class="loading-row">Reading the local mods folder…</div></div>` : `<div class="empty-state"><div class="empty-mark large">${icons.mods}</div><div class="eyebrow">NO INSTANCE SELECTED</div><h2>Create a profile first.</h2><p>Each instance gets its own mods, resource packs, shader packs, worlds and screenshots folders.</p><button class="button button-primary" data-action="create-instance">${icons.plus} Create instance</button></div>`}`;
+  return `${pageHeading('INSTANCE TOOLS / 03', 'Content manager', 'Manage installed mods for the selected Fabric, Forge, NeoForge or Quilt instance.', `<button class="button button-outline" data-page="discover">${icons.plus} Browse content</button>`)}
+    ${instance ? `<div class="selected-instance-bar"><div class="instance-mini-mark">${icons.instances}</div><div><span class="eyebrow">SELECTED INSTANCE</span><strong>${escapeHtml(instance.name)}</strong><small>Minecraft ${escapeHtml(instance.minecraftVersion)} · ${escapeHtml(instance.loader)}</small></div><button class="button button-quiet" data-page="instances">Change instance ${icons.arrow}</button></div><div class="mods-toolbar"><div><h2>Installed content</h2><p>Enable or disable mods, shader packs and resource packs without deleting their files.</p></div><button class="button button-outline button-small" data-action="refresh-mods">Refresh list</button></div><div id="modsList" class="mods-list"><div class="loading-row">Reading the local mods folder…</div></div>` : `<div class="empty-state"><div class="empty-mark large">${icons.mods}</div><div class="eyebrow">NO INSTANCE SELECTED</div><h2>Create a profile first.</h2><p>Each instance gets its own mods, resource packs, shader packs, worlds and screenshots folders.</p><button class="button button-primary" data-action="create-instance">${icons.plus} Create instance</button></div>`}`;
 }
 
 function renderAppearance() {
@@ -343,7 +347,7 @@ function renderSettings() {
   return `${pageHeading('SYSTEM / 07', 'Settings', 'Configure local preferences and connect an eligible Minecraft account.', '')}
     <div class="settings-layout"><section class="settings-section"><div class="settings-title"><div class="eyebrow">PERFORMANCE</div><h2>Memory allocation</h2><p>Maximum Java heap memory for Minecraft. Leave memory for Windows and other applications.</p></div><div class="setting-card"><label for="ramAllocation">ALLOCATED MEMORY <b id="ramValue">${state.preferences?.ramGb || 4} GB</b></label><input id="ramAllocation" type="range" min="2" max="16" step="1" value="${state.preferences?.ramGb || 4}"/><div class="range-hints"><span>2 GB</span><span>16 GB</span></div></div><div class="setting-card setting-toggle"><div><strong>Reduce motion</strong><span>Use fewer interface transitions.</span></div><input id="reduceMotion" type="checkbox" ${state.preferences?.reduceMotion ? 'checked' : ''}/></div><div class="setting-card setting-toggle"><div><strong>Compact layout</strong><span>Reduce spacing in lists and cards.</span></div><input id="compactMode" type="checkbox" ${state.preferences?.compactMode ? 'checked' : ''}/></div></section>
       <section class="settings-section"><div class="settings-title"><div class="eyebrow">ACCOUNT & SECURITY</div><h2>Minecraft account</h2><p>Device-code sign-in. Your Microsoft password is entered only on Microsoft's own website.</p></div><div class="auth-account-panel">${accountBlock}<div id="authStatus" class="auth-status" aria-live="polite"></div></div><div class="security-card"><div class="security-icon">${icons.folder}</div><div><strong>Local game files</strong><p>Minecraft versions, libraries, assets and Java runtimes are stored under SlickLauncher's application data folder. Game access tokens are not saved to disk.</p></div><span class="small-status">ON DEVICE</span></div></section></div>
-    <div class="about-strip"><img src="/assets-logo.png" alt=""/><div><strong>SlickLauncher</strong><span>Rust + Tauri 2 · Build 0.4.0 · Graphite edition</span></div><span class="about-license">EARLY ACCESS / SOURCE AVAILABLE</span></div>`;
+    <div class="about-strip"><img src="/assets-logo.png" alt=""/><div><strong>SlickLauncher</strong><span>Rust + Tauri 2 · Build 0.6.0 · Graphite edition</span></div><span class="about-license">EARLY ACCESS / SOURCE AVAILABLE</span></div>`;
 }
 
 function renderPage() {
@@ -412,6 +416,15 @@ function bindPageEvents() {
   const search = document.querySelector('#runSearch');
   search?.addEventListener('click', runModrinthSearch);
   document.querySelector('#modSearch')?.addEventListener('keydown', (event) => { if (event.key === 'Enter') runModrinthSearch(); });
+  document.querySelector('#targetInstance')?.addEventListener('change', (event) => {
+    const instance = state.instances.find((item) => item.id === event.target.value);
+    if (!instance) return;
+    selectedInstanceId = instance.id;
+    const version = document.querySelector('#versionFilter');
+    const loader = document.querySelector('#loaderFilter');
+    if (version && [...version.options].some((option) => option.value === instance.minecraftVersion)) version.value = instance.minecraftVersion;
+    if (loader) loader.value = instance.loader === 'Vanilla' ? 'all' : loaderClass(instance.loader);
+  });
   document.querySelector('#skinForm')?.addEventListener('submit', runSkinLookup);
   document.querySelectorAll('input[name="profileMode"]').forEach((input) => input.addEventListener('change', () => { state.localProfile.profileMode = input.value; }));
   document.querySelector('#localProfileForm')?.addEventListener('submit', saveLocalProfile);
@@ -420,7 +433,7 @@ function bindPageEvents() {
 function openCreateModal() {
   const root = document.querySelector('#modalRoot');
   modalOpen = true;
-  root.innerHTML = `<div class="modal-backdrop" id="modalBackdrop"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-top"><span class="eyebrow">NEW WORKSPACE</span><button class="icon-button" id="modalClose" aria-label="Close">${icons.close}</button></div><h2 id="modalTitle">Create an instance.</h2><p>Prepare a separate folder structure for this Minecraft setup.</p><form id="createInstanceForm"><label>INSTANCE NAME<input name="name" maxlength="48" required value="My Minecraft setup"/></label><div class="modal-form-row"><label>MINECRAFT VERSION<select name="minecraftVersion" id="minecraftVersionSelect" required><option value="1.21.4">Loading official versions…</option></select></label><label>LOADER<select name="loader"><option>Vanilla</option><option disabled>Fabric · coming later</option><option disabled>Forge · coming later</option><option disabled>NeoForge · coming later</option><option disabled>Quilt · coming later</option></select></label></div><div class="modal-note">Vanilla is currently the supported game profile. Install the official game files, then sign in with an eligible Microsoft account before launching. Mod-loader support is still in development.</div><div class="modal-actions"><button type="button" class="button button-quiet" id="modalCancel">Cancel</button><button type="submit" class="button button-primary" id="createSubmit">Create profile ${icons.arrow}</button></div></form></section></div>`;
+  root.innerHTML = `<div class="modal-backdrop" id="modalBackdrop"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-top"><span class="eyebrow">NEW WORKSPACE</span><button class="icon-button" id="modalClose" aria-label="Close">${icons.close}</button></div><h2 id="modalTitle">Create an instance.</h2><p>Prepare a separate folder structure for this Minecraft setup.</p><form id="createInstanceForm"><label>INSTANCE NAME<input name="name" maxlength="48" required value="My Minecraft setup"/></label><div class="modal-form-row"><label>MINECRAFT VERSION<select name="minecraftVersion" id="minecraftVersionSelect" required><option value="1.21.4">Loading official versions…</option></select></label><label>LOADER<select name="loader"><option>Vanilla</option><option>Fabric</option><option>Forge</option><option>NeoForge</option><option>Quilt</option></select></label></div><div class="modal-note">SlickLauncher installs Vanilla, Fabric, Forge, NeoForge and Quilt profiles. Modded instances require compatible mods and dependencies. Launching requires a valid Minecraft Java account.</div><div class="modal-actions"><button type="button" class="button button-quiet" id="modalCancel">Cancel</button><button type="submit" class="button button-primary" id="createSubmit">Create profile ${icons.arrow}</button></div></form></section></div>`;
   document.querySelector('#modalClose')?.addEventListener('click', closeModal);
   document.querySelector('#modalCancel')?.addEventListener('click', closeModal);
   document.querySelector('#modalBackdrop')?.addEventListener('click', (event) => { if (event.target.id === 'modalBackdrop') closeModal(); });
@@ -495,12 +508,15 @@ async function runModrinthSearch() {
 function projectCard(project) {
   const icon = project.iconUrl ? `<img src="${escapeHtml(project.iconUrl)}" alt="" loading="lazy"/>` : '<span class="project-placeholder">' + icons.mods + '</span>';
   const category = project.categories?.slice(0, 2).join(' · ') || project.projectType;
-  const installable = project.projectType === 'shader' || project.projectType === 'resourcepack';
+  const activeInstance = state.instances.find((item) => item.id === selectedInstanceId) || state.instances[0];
+  const modTargetReady = Boolean(activeInstance && activeInstance.loader !== 'Vanilla');
+  const installable = ['mod', 'shader', 'resourcepack', 'modpack'].includes(project.projectType) && (project.projectType !== 'mod' || modTargetReady) && Boolean(activeInstance);
   const action = installable
-    ? `<button class="button button-outline button-small" data-install-project="${escapeHtml(project.projectId)}" data-project-type="${escapeHtml(project.projectType)}">Install ${icons.arrow}</button>`
+    ? `<button class="button button-outline button-small" data-install-project="${escapeHtml(project.projectId)}" data-project-type="${escapeHtml(project.projectType)}">${project.projectType === 'modpack' ? 'Import pack' : 'Install'} ${icons.arrow}</button>`
     : project.projectType === 'mod'
-      ? '<button class="button button-outline button-small" disabled title="Fabric/Forge/NeoForge/Quilt installation is not implemented yet">Loader pending</button>'
-      : '<button class="button button-outline button-small" disabled title="Modpack import is not implemented yet">Not supported yet</button>';
+      ? '<button class="button button-outline button-small" disabled title="Select a Fabric, Forge, NeoForge or Quilt instance first">Choose mod loader</button>'
+      : !activeInstance ? '<button class="button button-outline button-small" disabled title="Create an instance first">Create instance first</button>'
+      : '<button class="button button-outline button-small" disabled title="This project type is not supported yet">Not supported</button>';
   return `<article class="project-card"><div class="project-card-top"><div class="project-icon">${icon}</div><span class="project-type">${escapeHtml(project.projectType || 'MOD')}</span></div><h3>${escapeHtml(project.title)}</h3><p>${escapeHtml(project.description)}</p><div class="project-meta"><span>${escapeHtml(project.author)}</span><span>${formatNumber(project.downloads)} downloads</span></div><div class="project-card-bottom"><span>${escapeHtml(category)}</span>${action}</div></article>`;
 }
 
@@ -509,15 +525,18 @@ async function installMod(projectId, projectType = 'mod') {
   const instance = state.instances.find((item) => item.id === instanceId);
   if (!instance) { toast('Create an instance before installing mods.', 'error'); return; }
   const button = document.querySelector(`[data-install-project="${CSS.escape(projectId)}"]`);
-  if (button) { button.disabled = true; button.textContent = 'Installing…'; }
+  if (button) { button.disabled = true; button.textContent = projectType === 'modpack' ? 'Importing…' : 'Installing…'; }
   const loader = loaderClass(instance.loader);
-  if (projectType === 'mod' && loader === 'vanilla') { toast('Choose Fabric, Forge, NeoForge or Quilt for this mod install.', 'error'); if (button) { button.disabled = false; button.textContent = 'Install'; } return; }
+  if (projectType === 'mod' && loader === 'vanilla') { toast('Choose a Fabric, Forge, NeoForge or Quilt instance to install mods.', 'error'); if (button) { button.disabled = false; button.innerHTML = `Install ${icons.arrow}`; } return; }
   try {
     const selectedVersion = document.querySelector('#versionFilter')?.value || 'all';
     const minecraftVersion = selectedVersion === 'all' ? instance.minecraftVersion : selectedVersion;
-    const file = await call('modrinth_install', { projectId, projectType, instanceId, minecraftVersion, loader: projectType === 'mod' ? loader : '' });
-    toast(`${file.displayName} installed to ${projectType === 'mod' ? 'mods' : projectType === 'shader' ? 'shaderpacks' : 'resourcepacks'}.`, 'success');
-    logEvent(`Installed ${file.fileName} into ${instance.name}.`, 'INFO');
+    const file = projectType === 'modpack'
+      ? await call('modrinth_install_modpack', { projectId, instanceId, minecraftVersion })
+      : await call('modrinth_install', { projectId, projectType, instanceId, minecraftVersion, loader: projectType === 'mod' ? loader : '' });
+    const destination = projectType === 'modpack' ? 'instance files' : projectType === 'mod' ? 'mods' : projectType === 'shader' ? 'shaderpacks' : 'resourcepacks';
+    toast(`${file.displayName} installed to ${destination}.`, 'success');
+    logEvent(`Installed ${file.fileName} into ${instance.name}${file.dependenciesInstalled ? ` with ${file.dependenciesInstalled} required dependencies` : ''}.`, 'INFO');
     if (activePage === 'mods') refreshMods();
     if (button) button.textContent = 'Installed';
   } catch (error) {
@@ -537,18 +556,18 @@ async function refreshMods() {
   }
   list.innerHTML = '<div class="loading-row"><span class="loading-spinner"></span> Reading local mod files…</div>';
   try {
-    currentMods = await call('list_instance_mods', { instanceId: instance.id });
+    currentMods = await call('list_instance_content', { instanceId: instance.id });
     if (!currentMods.length) {
-      list.innerHTML = `<div class="empty-list"><div class="empty-mark">${icons.mods}</div><strong>No mods in this instance.</strong><span>Find a project in Discover to install its compatible file.</span><button class="button button-outline button-small" data-page="discover">Browse Modrinth ${icons.arrow}</button></div>`;
+      list.innerHTML = `<div class="empty-list"><div class="empty-mark">${icons.mods}</div><strong>No installed content.</strong><span>Find compatible mods, shader packs and resource packs in Discover.</span><button class="button button-outline button-small" data-page="discover">Browse Modrinth ${icons.arrow}</button></div>`;
       list.querySelector('[data-page="discover"]')?.addEventListener('click', () => navigate('discover'));
       return;
     }
-    list.innerHTML = `<div class="mods-list-head"><span>MOD FILE</span><span>SIZE</span><span>STATUS</span><span></span></div>${currentMods.map((mod) => `<div class="mod-row"><div class="mod-file-icon">${icons.mods}</div><div class="mod-file-name"><strong>${escapeHtml(mod.displayName)}</strong><small>${escapeHtml(mod.fileName)}</small></div><span class="mod-size">${(mod.sizeBytes / 1024 / 1024).toFixed(1)} MB</span><span class="mod-status ${mod.enabled ? 'enabled' : 'disabled'}">${mod.enabled ? 'Enabled' : 'Disabled'}</span><label class="switch"><input type="checkbox" data-mod-toggle="${escapeHtml(mod.fileName)}" ${mod.enabled ? 'checked' : ''}/><span></span></label></div>`).join('')}`;
-    list.querySelectorAll('[data-mod-toggle]').forEach((input) => input.addEventListener('change', async () => {
+    list.innerHTML = `<div class="mods-list-head"><span>CONTENT FILE</span><span>SIZE</span><span>STATUS</span><span></span></div>${currentMods.map((mod) => `<div class="mod-row"><div class="mod-file-icon">${icons.mods}</div><div class="mod-file-name"><strong>${escapeHtml(mod.displayName)}</strong><small>${escapeHtml(mod.fileName)} <em>${escapeHtml(mod.category)}</em></small></div><span class="mod-size">${(mod.sizeBytes / 1024 / 1024).toFixed(1)} MB</span><span class="mod-status ${mod.enabled ? 'enabled' : 'disabled'}">${mod.enabled ? 'Enabled' : 'Disabled'}</span><label class="switch"><input type="checkbox" data-content-toggle="${escapeHtml(mod.fileName)}" data-content-category="${escapeHtml(mod.category)}" ${mod.enabled ? 'checked' : ''}/><span></span></label></div>`).join('')}`;
+    list.querySelectorAll('[data-content-toggle]').forEach((input) => input.addEventListener('change', async () => {
       input.disabled = true;
       try {
-        currentMods = await call('toggle_mod', { instanceId: instance.id, fileName: input.dataset.modToggle, enabled: input.checked });
-        logEvent(`${input.checked ? 'Enabled' : 'Disabled'} mod ${input.dataset.modToggle}.`, 'INFO');
+        currentMods = await call('toggle_instance_content', { instanceId: instance.id, category: input.dataset.contentCategory, fileName: input.dataset.contentToggle, enabled: input.checked });
+        logEvent(`${input.checked ? 'Enabled' : 'Disabled'} ${input.dataset.contentCategory} file ${input.dataset.contentToggle}.`, 'INFO');
         refreshMods();
       } catch (error) { toast(String(error), 'error'); input.checked = !input.checked; input.disabled = false; }
     }));
@@ -703,7 +722,7 @@ async function saveLocalProfile(event) {
   const username = document.querySelector('#localDisplayName')?.value?.trim() || '';
   const mode = selectedProfileMode();
   if (!/^[A-Za-z0-9_]{1,16}$/.test(username)) {
-    toast('Use 1–16 letters, numbers or underscores for the local name.', 'error');
+    toast('Use 1 to 16 letters, numbers or underscores for the local name.', 'error');
     return;
   }
   try {
@@ -767,10 +786,6 @@ function bindSettings() {
 async function refreshInstallationStatus(instanceId) {
   const instance = state.instances.find((item) => item.id === instanceId);
   if (!instance) return;
-  if (instance.loader !== 'Vanilla') {
-    installationStatuses[instanceId] = { installed: false, missingFiles: 0, error: 'Mod-loader installer integration is not available yet.' };
-    return;
-  }
   try {
     installationStatuses[instanceId] = await call('get_installation_status', { instanceId });
   } catch (error) {
@@ -878,7 +893,7 @@ function showMinecraftProgress(payload) {
   const panel = document.querySelector('#downloadProgress');
   if (!panel) return;
   panel.classList.remove('is-hidden');
-  const phaseNames = { manifest: 'Checking version', metadata: 'Preparing version', client: 'Downloading game', libraries: 'Downloading libraries', assets: 'Downloading assets', java: 'Installing Java', complete: 'Installation complete' };
+  const phaseNames = { manifest: 'Checking version', metadata: 'Preparing version', client: 'Downloading game', libraries: 'Downloading libraries', assets: 'Downloading assets', java: 'Installing Java', loader: 'Installing mod loader', complete: 'Installation complete' };
   document.querySelector('#downloadProgressTitle').textContent = phaseNames[payload.phase] || 'Installing Minecraft';
   document.querySelector('#downloadProgressPercent').textContent = `${payload.percent || 0}%`;
   document.querySelector('#downloadProgressFill').style.width = `${payload.percent || 0}%`;

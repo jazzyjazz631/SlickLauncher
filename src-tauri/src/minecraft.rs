@@ -20,7 +20,7 @@ use zip::ZipArchive;
 
 const VERSION_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const JAVA_RUNTIME_MANIFEST: &str = "https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
-const APP_UA: &str = "SlickLauncher/0.4.0 (Minecraft Java launcher)";
+const APP_UA: &str = "SlickLauncher/0.6.0 (Minecraft Java launcher)";
 const MAX_SINGLE_FILE: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
@@ -162,6 +162,10 @@ fn allowed_mojang_url(url: &str) -> bool {
         "api.minecraftservices.com", "sessionserver.mojang.com", "api.mojang.com",
         "user.auth.xboxlive.com", "xsts.auth.xboxlive.com", "login.microsoftonline.com",
         "repo.maven.apache.org", "repo1.maven.org",
+        "meta.fabricmc.net", "maven.fabricmc.net",
+        "meta.quiltmc.org", "maven.quiltmc.org",
+        "files.minecraftforge.net", "maven.minecraftforge.net",
+        "maven.neoforged.net",
     ].iter().any(|allowed| host == *allowed || host.ends_with(&format!(".{allowed}")))
 }
 
@@ -182,6 +186,307 @@ async fn get_json(client: &Client, url: &str) -> Result<Value, String> {
         return Err(format!("Metadata request returned HTTP {}.", response.status()));
     }
     response.json::<Value>().await.map_err(|e| format!("Could not parse official metadata: {e}"))
+}
+
+async fn get_text(client: &Client, url: &str) -> Result<String, String> {
+    if !allowed_mojang_url(url) {
+        return Err(format!("Refusing an untrusted metadata URL: {url}"));
+    }
+    let response = client.get(url).send().await.map_err(|e| format!("Request failed: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("Metadata request returned HTTP {}.", response.status()));
+    }
+    response.text().await.map_err(|e| format!("Could not read metadata response: {e}"))
+}
+
+fn validate_loader_version_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > 96 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+')) {
+        return Err("The mod-loader metadata returned an invalid version identifier.".to_string());
+    }
+    Ok(())
+}
+
+fn merge_version_profile(base: &Value, profile: &Value, game_version: &str) -> Result<Value, String> {
+    let parent = profile["inheritsFrom"].as_str().unwrap_or_default();
+    if parent != game_version {
+        return Err(format!("The loader profile does not inherit from Minecraft {game_version}."));
+    }
+    let mut merged = base.clone();
+    if let Some(id) = profile["id"].as_str() { merged["id"] = Value::String(id.to_string()); }
+    if let Some(main_class) = profile["mainClass"].as_str() { merged["mainClass"] = Value::String(main_class.to_string()); }
+    if let Some(version_type) = profile["type"].as_str() { merged["type"] = Value::String(version_type.to_string()); }
+    if profile.get("logging").is_some() { merged["logging"] = profile["logging"].clone(); }
+    if profile.get("javaVersion").is_some() { merged["javaVersion"] = profile["javaVersion"].clone(); }
+    if let Some(legacy_args) = profile["minecraftArguments"].as_str() {
+        merged["minecraftArguments"] = Value::String(legacy_args.to_string());
+    }
+
+    let mut libraries = merged["libraries"].as_array().cloned().unwrap_or_default();
+    let mut known = std::collections::HashSet::<String>::new();
+    for item in &libraries {
+        if let Some(name) = item["name"].as_str() { known.insert(name.to_string()); }
+    }
+    for item in profile["libraries"].as_array().into_iter().flatten() {
+        let key = item["name"].as_str().map(str::to_string)
+            .unwrap_or_else(|| item.to_string());
+        if known.insert(key) { libraries.push(item.clone()); }
+    }
+    merged["libraries"] = Value::Array(libraries);
+
+    if profile["arguments"].is_object() {
+        let mut arguments = merged["arguments"].as_object().cloned().unwrap_or_default();
+        for key in ["jvm", "game"] {
+            let mut values = arguments.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+            values.extend(profile["arguments"][key].as_array().into_iter().flatten().cloned());
+            if !values.is_empty() { arguments.insert(key.to_string(), Value::Array(values)); }
+        }
+        merged["arguments"] = Value::Object(arguments);
+    }
+    Ok(merged)
+}
+
+fn resolved_version_data(root: &Path, game_version: &str, selected_id: &str) -> Result<Value, String> {
+    validate_version_id(game_version)?;
+    validate_loader_version_id(selected_id)?;
+    let base_path = root.join("versions").join(game_version).join(format!("{game_version}.json"));
+    let base: Value = serde_json::from_slice(&fs::read(&base_path)
+        .map_err(|e| format!("Could not read base Minecraft metadata: {e}"))?)
+        .map_err(|e| format!("Base Minecraft metadata is invalid: {e}"))?;
+    if selected_id == game_version { return Ok(base); }
+    let profile_path = root.join("versions").join(selected_id).join(format!("{selected_id}.json"));
+    let profile: Value = serde_json::from_slice(&fs::read(&profile_path)
+        .map_err(|e| format!("Could not read mod-loader metadata: {e}"))?)
+        .map_err(|e| format!("Mod-loader metadata is invalid: {e}"))?;
+    merge_version_profile(&base, &profile, game_version)
+}
+
+fn save_installed_version_id(app: &AppHandle, instance_id: &str, version_id: &str) -> Result<(), String> {
+    validate_loader_version_id(version_id)?;
+    let mut state = crate::load_state(app)?;
+    let item = state.instances.iter_mut().find(|instance| instance.id == instance_id)
+        .ok_or_else(|| "The selected instance no longer exists.".to_string())?;
+    item.installed_version_id = Some(version_id.to_string());
+    crate::save_state(app, &state)
+}
+
+fn numeric_version_key(value: &str) -> Vec<u64> {
+    value.split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<u64>().ok())
+        .collect()
+}
+
+fn latest_maven_version(xml: &str, prefix: &str) -> Option<String> {
+    let mut versions = xml.split("<version>").skip(1)
+        .filter_map(|part| part.split_once("</version>").map(|(value, _)| value.trim().to_string()))
+        .filter(|value| value.starts_with(prefix) && !value.contains("alpha") && !value.contains("beta") && !value.contains("rc"))
+        .collect::<Vec<_>>();
+    versions.sort_by(|a, b| numeric_version_key(a).cmp(&numeric_version_key(b)));
+    versions.pop()
+}
+
+async fn fabric_or_quilt_profile(http: &Client, loader: &str, game_version: &str) -> Result<(Value, String), String> {
+    let encoded = game_version;
+    let (version_list_url, profile_url_prefix, loader_field) = match loader {
+        "Fabric" => (
+            format!("https://meta.fabricmc.net/v2/versions/loader/{encoded}"),
+            "https://meta.fabricmc.net/v2/versions/loader/",
+            "fabric",
+        ),
+        "Quilt" => (
+            format!("https://meta.quiltmc.org/v3/versions/loader/{encoded}"),
+            "https://meta.quiltmc.org/v3/versions/loader/",
+            "quilt",
+        ),
+        _ => return Err("This metadata endpoint is only for Fabric and Quilt.".to_string()),
+    };
+    let entries = get_json(http, &version_list_url).await?;
+    let list = entries.as_array().ok_or_else(|| format!("The {loader} metadata service returned an invalid version list."))?;
+    let selected = if loader_field == "fabric" {
+        list.iter().find(|entry| entry["loader"]["stable"].as_bool() == Some(true)).or_else(|| list.first())
+    } else {
+        list.first()
+    }.ok_or_else(|| format!("No compatible {loader} loader was found for Minecraft {game_version}."))?;
+    let loader_version = if loader_field == "fabric" {
+        selected["loader"]["version"].as_str()
+    } else {
+        selected["loader"]["version"].as_str().or_else(|| selected["version"].as_str())
+    }.ok_or_else(|| format!("The {loader} service did not return a loader version."))?.to_string();
+    let profile_url = format!("{profile_url_prefix}{game_version}/{loader_version}/profile/json");
+    let profile = get_json(http, &profile_url).await?;
+    let id = profile["id"].as_str().ok_or_else(|| format!("The {loader} profile is missing its ID."))?.to_string();
+    validate_loader_version_id(&id)?;
+    if profile["inheritsFrom"].as_str() != Some(game_version) {
+        return Err(format!("The {loader} profile did not match Minecraft {game_version}."));
+    }
+    Ok((profile, loader_version))
+}
+
+async fn installer_jar_profile(
+    app: &AppHandle,
+    http: &Client,
+    root: &Path,
+    game_dir: &Path,
+    game_version: &str,
+    loader: &str,
+    java_component: &str,
+) -> Result<(String, String), String> {
+    let (loader_version, installer_url, args): (String, String, Vec<String>) = match loader {
+        "Forge" => {
+            let promotions = get_json(http, "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json").await?;
+            let promos = promotions["promos"].as_object().ok_or_else(|| "Forge promotions metadata is invalid.".to_string())?;
+            let selected = promos.get(&format!("{game_version}-recommended"))
+                .or_else(|| promos.get(&format!("{game_version}-latest")))
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("Forge does not currently publish an installer for Minecraft {game_version}."))?;
+            let installer = format!("{game_version}-{selected}");
+            let url = format!("https://maven.minecraftforge.net/net/minecraftforge/forge/{installer}/forge-{installer}-installer.jar");
+            (selected.to_string(), url, vec!["--installClient".to_string(), root.to_string_lossy().to_string()])
+        }
+        "NeoForge" => {
+            let (artifact, prefix) = if game_version == "1.20.1" {
+                ("forge", "1.20.1-")
+            } else {
+                let parts = game_version.split('.').collect::<Vec<_>>();
+                let version_prefix = if game_version.starts_with("1.") && parts.len() >= 3 {
+                    format!("{}.{}", parts[1], parts[2])
+                } else if parts.len() >= 2 {
+                    format!("{}.{}", parts[0], parts[1])
+                } else {
+                    return Err("NeoForge does not support this Minecraft version format.".to_string());
+                };
+                // The build number is the final component of the NeoForge version.
+                let xml_url = "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml";
+                let xml = get_text(http, xml_url).await?;
+                let selected = latest_maven_version(&xml, &format!("{version_prefix}."))
+                    .ok_or_else(|| format!("No stable NeoForge build was published for Minecraft {game_version}."))?;
+                let url = format!("https://maven.neoforged.net/releases/net/neoforged/neoforge/{selected}/neoforge-{selected}-installer.jar");
+                return run_loader_installer(app, http, root, game_dir, game_version, loader, selected, &url, vec!["--install-client".to_string(), root.to_string_lossy().to_string()], java_component).await;
+            };
+            let xml_url = format!("https://maven.neoforged.net/releases/net/neoforged/{artifact}/maven-metadata.xml");
+            let xml = get_text(http, &xml_url).await?;
+            let selected = latest_maven_version(&xml, prefix)
+                .ok_or_else(|| format!("No stable NeoForge build was published for Minecraft {game_version}."))?;
+            let url = format!("https://maven.neoforged.net/releases/net/neoforged/{artifact}/{selected}/{artifact}-{selected}-installer.jar");
+            (selected.clone(), url, vec!["--install-client".to_string(), root.to_string_lossy().to_string()])
+        }
+        _ => return Err("Unsupported mod-loader installer.".to_string()),
+    };
+    run_loader_installer(app, http, root, game_dir, game_version, loader, loader_version, &installer_url, args, java_component).await
+}
+
+async fn run_loader_installer(
+    app: &AppHandle,
+    http: &Client,
+    root: &Path,
+    _game_dir: &Path,
+    game_version: &str,
+    loader: &str,
+    loader_version: String,
+    installer_url: &str,
+    args: Vec<String>,
+    java_component: &str,
+) -> Result<(String, String), String> {
+    let installer_dir = root.join("installers");
+    fs::create_dir_all(&installer_dir).map_err(|e| format!("Could not create installer cache: {e}"))?;
+    let installer_path = installer_dir.join(format!("{}-{}-installer.jar", loader.to_ascii_lowercase(), safe_installer_component(&loader_version)));
+    if !installer_path.is_file() || fs::metadata(&installer_path).map(|m| m.len() < 1024).unwrap_or(true) {
+        emit_progress(app, "loader", format!("Downloading {loader} installer"), 0, 1);
+        download_verified(http, installer_url, &installer_path, None, None).await?;
+    }
+
+    let runtime_dir = root.join("runtime").join(java_component).join(runtime_os_arch());
+    let mut java_path = runtime_dir.join("bin").join(if cfg!(target_os = "windows") { "java.exe" } else { "java" });
+    if !java_path.is_file() {
+        java_path = PathBuf::from(if cfg!(target_os = "windows") { "java.exe" } else { "java" });
+    }
+    let before = installed_loader_ids(root, game_version, loader);
+    emit_progress(app, "loader", format!("Installing {loader} {loader_version}"), 0, 1);
+    let output = Command::new(&java_path)
+        .arg("-jar")
+        .arg(&installer_path)
+        .args(&args)
+        .output()
+        .map_err(|e| format!("Could not start the {loader} installer with {}: {e}", java_path.display()))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let detail = if !stderr.trim().is_empty() { stderr } else { stdout };
+        return Err(format!("{loader} installer failed with status {}: {}", output.status, detail.chars().take(1800).collect::<String>()));
+    }
+    let after = installed_loader_ids(root, game_version, loader);
+    let selected_id = after.iter().find(|id| !before.contains(id)).cloned()
+        .or_else(|| after.first().cloned())
+        .ok_or_else(|| format!("The {loader} installer completed but did not create a launcher profile."))?;
+    validate_loader_version_id(&selected_id)?;
+    Ok((selected_id, loader_version))
+}
+
+fn safe_installer_component(value: &str) -> String {
+    value.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).take(48).collect()
+}
+
+fn installed_loader_ids(root: &Path, game_version: &str, loader: &str) -> Vec<String> {
+    let versions_dir = root.join("versions");
+    let Ok(entries) = fs::read_dir(versions_dir) else { return Vec::new(); };
+    let needle = loader.to_ascii_lowercase();
+    let mut candidates: Vec<(std::time::SystemTime, String)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() { continue; }
+        let Some(id) = path.file_name().and_then(|v| v.to_str()).map(str::to_string) else { continue; };
+        if id == game_version { continue; }
+        let is_match = match loader {
+            "NeoForge" => id.to_ascii_lowercase().contains("neoforge") || (game_version == "1.20.1" && id.to_ascii_lowercase().contains("forge")),
+            "Forge" => id.to_ascii_lowercase().contains("forge") && !id.to_ascii_lowercase().contains("neoforge"),
+            _ => false,
+        };
+        if !is_match { continue; }
+        let metadata_path = path.join(format!("{id}.json"));
+        let Ok(bytes) = fs::read(&metadata_path) else { continue; };
+        let Ok(metadata) = serde_json::from_slice::<Value>(&bytes) else { continue; };
+        if metadata["inheritsFrom"].as_str() != Some(game_version) { continue; }
+        let modified = fs::metadata(&metadata_path).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        candidates.push((modified, id));
+        let _ = &needle;
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.into_iter().map(|(_, id)| id).collect()
+}
+
+async fn install_loader_profile(
+    app: &AppHandle,
+    http: &Client,
+    root: &Path,
+    game_dir: &Path,
+    game_version: &str,
+    loader: &str,
+    java_component: &str,
+) -> Result<(String, String), String> {
+    let (profile, loader_version) = match loader {
+        "Fabric" | "Quilt" => fabric_or_quilt_profile(http, loader, game_version).await?,
+        "Forge" | "NeoForge" => {
+            let (id, version) = installer_jar_profile(app, http, root, game_dir, game_version, loader, java_component).await?;
+            let path = root.join("versions").join(&id).join(format!("{id}.json"));
+            let data = serde_json::from_slice::<Value>(&fs::read(path).map_err(|e| format!("Could not read the installed {loader} profile: {e}"))?)
+                .map_err(|e| format!("The installed {loader} profile is invalid: {e}"))?;
+            (data, version)
+        }
+        _ => return Err("Select Vanilla, Fabric, Forge, NeoForge or Quilt.".to_string()),
+    };
+    let id = profile["id"].as_str().ok_or_else(|| format!("The {loader} profile did not include a version ID."))?.to_string();
+    validate_loader_version_id(&id)?;
+    if profile["inheritsFrom"].as_str() != Some(game_version) {
+        return Err(format!("The installed {loader} profile does not inherit from Minecraft {game_version}."));
+    }
+    if loader == "Fabric" || loader == "Quilt" {
+        let profile_dir = root.join("versions").join(&id);
+        fs::create_dir_all(&profile_dir).map_err(|e| format!("Could not create {loader} version directory: {e}"))?;
+        let profile_path = profile_dir.join(format!("{id}.json"));
+        let encoded = serde_json::to_vec_pretty(&profile).map_err(|e| format!("Could not serialize {loader} profile: {e}"))?;
+        fs::write(&profile_path, encoded).map_err(|e| format!("Could not save {loader} profile: {e}"))?;
+    }
+    Ok((id, loader_version))
 }
 
 fn sha1_file(path: &Path) -> io::Result<String> {
@@ -322,22 +627,24 @@ pub async fn get_minecraft_versions() -> Result<Vec<MinecraftVersion>, String> {
 pub fn get_installation_status(app: AppHandle, instance_id: String) -> Result<InstallationStatus, String> {
     let (instance, game_dir) = get_instance(&app, &instance_id)?;
     let root = minecraft_root(&app)?;
-    let version_dir = root.join("versions").join(&instance.minecraft_version);
-    let client_jar = version_dir.join(format!("{}.jar", instance.minecraft_version));
-    let version_json = version_dir.join(format!("{}.json", instance.minecraft_version));
-    let version_data = fs::read(&version_json).ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let selected_id = instance.installed_version_id.clone().unwrap_or_else(|| instance.minecraft_version.clone());
+    let base_version_dir = root.join("versions").join(&instance.minecraft_version);
+    let client_jar = base_version_dir.join(format!("{}.jar", instance.minecraft_version));
+    let version_data = resolved_version_data(&root, &instance.minecraft_version, &selected_id).ok();
     let component = version_data.as_ref()
         .map(|data| runtime_requirements(data, &instance.minecraft_version).1)
         .unwrap_or_else(|| "java-runtime-gamma".to_string());
     let runtime_dir = root.join("runtime").join(&component).join(runtime_os_arch());
     let runtime_java = runtime_executable(&runtime_dir);
     let java_path = runtime_java.is_file().then(|| runtime_java.to_string_lossy().to_string());
-    let missing_files = if let Some(data) = version_data.as_ref() {
-        missing_installation_files(&root, &game_dir, &instance.minecraft_version, &client_jar, data, &runtime_dir, false)?
+    let mut missing_files = if let Some(data) = version_data.as_ref() {
+        missing_installation_files(&root, &game_dir, &selected_id, &client_jar, data, &runtime_dir, false)?
     } else {
         3
     };
+    if instance.loader != "Vanilla" && (instance.installed_version_id.is_none() || selected_id == instance.minecraft_version) {
+        missing_files = missing_files.saturating_add(1);
+    }
     Ok(InstallationStatus {
         installed: missing_files == 0,
         missing_files,
@@ -876,9 +1183,6 @@ async fn install_assets(app: &AppHandle, http: &Client, root: &Path, game_dir: &
 #[tauri::command]
 pub async fn download_minecraft_instance(app: AppHandle, instance_id: String) -> Result<InstallResult, String> {
     let (instance, game_dir) = get_instance(&app, &instance_id)?;
-    if instance.loader != "Vanilla" {
-        return Err("The official vanilla installer is ready. Fabric, Forge, NeoForge and Quilt need their own installer integration before those profiles can be launched.".to_string());
-    }
     let http = client()?;
     let root = minecraft_root(&app)?;
     emit_progress(&app, "manifest", "Checking Mojang version manifest", 0, 1);
@@ -926,13 +1230,26 @@ pub async fn download_minecraft_instance(app: AppHandle, instance_id: String) ->
 
     let (major, component) = runtime_requirements(&version_data, &instance.minecraft_version);
     let _java_path = install_java_runtime(&app, &http, &root, &component).await?;
-    emit_progress(&app, "complete", format!("Minecraft {} is installed and verified", instance.minecraft_version), 1, 1);
+    let mut files_checked = 1 + classpath.len() as u64;
+
+    if instance.loader != "Vanilla" {
+        let (loader_id, loader_version) = install_loader_profile(
+            &app, &http, &root, &game_dir, &instance.minecraft_version, &instance.loader, &component
+        ).await?;
+        save_installed_version_id(&app, &instance_id, &loader_id)?;
+        let merged = resolved_version_data(&root, &instance.minecraft_version, &loader_id)?;
+        let loader_classpath = install_libraries(&app, &http, &root, &game_dir, &merged).await?;
+        files_checked = files_checked.saturating_add(loader_classpath.len() as u64);
+        emit_progress(&app, "complete", format!("Minecraft {} with {} {} is installed", instance.minecraft_version, instance.loader, loader_version), 1, 1);
+    } else {
+        emit_progress(&app, "complete", format!("Minecraft {} is installed and verified", instance.minecraft_version), 1, 1);
+    }
     let asset_count = version_data["assetIndex"]["id"].as_str()
         .and_then(|id| fs::read(root.join("assets").join("indexes").join(format!("{id}.json"))).ok())
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|index| index["objects"].as_object().map(|objects| objects.len() as u64))
         .unwrap_or(0);
-    let files_checked = 1 + classpath.len() as u64 + asset_count;
+    files_checked = files_checked.saturating_add(asset_count);
     Ok(InstallResult {
         version: instance.minecraft_version,
         game_directory: game_dir.to_string_lossy().to_string(),
@@ -1128,23 +1445,23 @@ pub async fn poll_microsoft_sign_in(client_id: String, device_code: String) -> R
 #[tauri::command]
 pub fn launch_minecraft_instance(app: AppHandle, instance_id: String, ram_gb: u8) -> Result<String, String> {
     let (instance, game_dir) = get_instance(&app, &instance_id)?;
-    if instance.loader != "Vanilla" {
-        return Err("Only Vanilla instances can be launched by the current game pipeline. Mod-loader installation is not enabled yet.".to_string());
-    }
     if !(2..=16).contains(&ram_gb) { return Err("RAM allocation must be between 2 and 16 GB.".to_string()); }
     let auth = auth_snapshot()?.ok_or_else(|| "Sign in with a Microsoft account that owns Minecraft: Java Edition in Settings before launching.".to_string())?;
     let root = minecraft_root(&app)?;
-    let version = instance.minecraft_version;
-    let version_dir = root.join("versions").join(&version);
-    let version_json_path = version_dir.join(format!("{version}.json"));
-    let client_jar = version_dir.join(format!("{version}.jar"));
-    if !version_json_path.is_file() || !client_jar.is_file() {
+    let game_version = instance.minecraft_version.clone();
+    let selected_id = instance.installed_version_id.clone().unwrap_or_else(|| game_version.clone());
+    let base_version_dir = root.join("versions").join(&game_version);
+    let version_dir = root.join("versions").join(&selected_id);
+    let client_jar = base_version_dir.join(format!("{game_version}.jar"));
+    if !base_version_dir.join(format!("{game_version}.json")).is_file() || !client_jar.is_file() {
         return Err("Minecraft is not installed for this instance. Use Install / Repair first.".to_string());
     }
-    let data: Value = serde_json::from_slice(&fs::read(&version_json_path).map_err(|e| format!("Could not read version metadata: {e}"))?)
-        .map_err(|e| format!("Invalid local version metadata: {e}"))?;
+    if instance.loader != "Vanilla" && selected_id == game_version {
+        return Err(format!("{} is not installed for this instance. Use Install / Repair first.", instance.loader));
+    }
+    let data = resolved_version_data(&root, &game_version, &selected_id)?;
     let main_class = data["mainClass"].as_str().ok_or_else(|| "Minecraft version has no main class.".to_string())?;
-    let (_runtime_major, runtime_component) = runtime_requirements(&data, &version);
+    let (_runtime_major, runtime_component) = runtime_requirements(&data, &game_version);
     let runtime_dir = root.join("runtime").join(&runtime_component).join(runtime_os_arch());
     let runtime_java = runtime_executable(&runtime_dir);
     let system_java = if cfg!(target_os = "windows") { "javaw.exe" } else { "java" };
@@ -1155,11 +1472,11 @@ pub fn launch_minecraft_instance(app: AppHandle, instance_id: String, ram_gb: u8
     let runtime_incomplete = missing_runtime_files(&runtime_dir) > 0;
     let use_system_java = (!runtime_java.is_file() || runtime_incomplete) && system_java_available;
     let java_path = if use_system_java { system_java_path } else { runtime_java };
-    let missing = missing_installation_files(&root, &game_dir, &version, &client_jar, &data, &runtime_dir, use_system_java)?;
+    let missing = missing_installation_files(&root, &game_dir, &selected_id, &client_jar, &data, &runtime_dir, use_system_java)?;
     if missing > 0 {
-        return Err(format!("Minecraft {version} is incomplete ({missing} required files are missing). Select Install / Repair before launching."));
+        return Err(format!("Minecraft {game_version} is incomplete ({missing} required files are missing). Select Install / Repair before launching."));
     }
-    let native_dir = game_dir.join(".natives").join(&version);
+    let native_dir = game_dir.join(".natives").join(&selected_id);
     let libraries = data["libraries"].as_array().into_iter().flatten()
         .filter(|lib| library_allowed(lib))
         .filter_map(|lib| {
@@ -1173,16 +1490,14 @@ pub fn launch_minecraft_instance(app: AppHandle, instance_id: String, ram_gb: u8
     classpath_parts.push(client_jar.clone());
     let separator = if cfg!(target_os = "windows") { ";" } else { ":" };
     let classpath = classpath_parts.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join(separator);
-    let asset_index = data["assetIndex"]["id"].as_str().unwrap_or(&version);
+    let asset_index = data["assetIndex"]["id"].as_str().unwrap_or(&game_version);
     let assets_dir = root.join("assets");
     let mut vars = HashMap::new();
     vars.insert("auth_player_name".to_string(), auth.username.clone());
-    vars.insert("version_name".to_string(), version.clone());
+    vars.insert("version_name".to_string(), selected_id.clone());
     vars.insert("game_directory".to_string(), game_dir.to_string_lossy().to_string());
     vars.insert("assets_root".to_string(), assets_dir.to_string_lossy().to_string());
     vars.insert("assets_index_name".to_string(), asset_index.to_string());
-    // Legacy client versions expect this virtual-assets path instead of only
-    // the shared objects/index directory.
     vars.insert("game_assets".to_string(), assets_dir.join("virtual").join("legacy").to_string_lossy().to_string());
     vars.insert("auth_uuid".to_string(), auth.uuid.replace('-', ""));
     vars.insert("auth_access_token".to_string(), auth.access_token.clone());
@@ -1196,7 +1511,7 @@ pub fn launch_minecraft_instance(app: AppHandle, instance_id: String, ram_gb: u8
     vars.insert("classpath".to_string(), classpath.clone());
     vars.insert("classpath_separator".to_string(), separator.to_string());
     vars.insert("launcher_name".to_string(), "SlickLauncher".to_string());
-    vars.insert("launcher_version".to_string(), "0.4.0".to_string());
+    vars.insert("launcher_version".to_string(), "0.6.0".to_string());
 
     let mut jvm_args = collect_arguments(data["arguments"]["jvm"].as_array(), &vars);
     if jvm_args.is_empty() {
@@ -1204,7 +1519,6 @@ pub fn launch_minecraft_instance(app: AppHandle, instance_id: String, ram_gb: u8
     }
     if !jvm_args.iter().any(|arg| arg.starts_with("-Xmx")) { jvm_args.push(format!("-Xmx{ram_gb}G")); }
     if !jvm_args.iter().any(|arg| arg.starts_with("-Xms")) { jvm_args.push("-Xms512M".to_string()); }
-    // Older versions use the legacy argument string instead of the structured argument arrays.
     let mut game_args = if let Some(arguments) = data["minecraftArguments"].as_str() {
         shell_words::split(arguments).map_err(|e| format!("Could not parse legacy Minecraft arguments: {e}"))?
             .iter().map(|s| expand_argument(s, &vars)).collect::<Vec<_>>()
@@ -1223,10 +1537,11 @@ pub fn launch_minecraft_instance(app: AppHandle, instance_id: String, ram_gb: u8
             "--userType".to_string(), "msa".to_string(),
         ].iter().map(|s| expand_argument(s, &vars)));
     }
+    let logging_dir = if version_dir.join("log4j2.xml").exists() { &version_dir } else { &base_version_dir };
     if let Some(logging) = data["logging"]["client"].as_object() {
         if let Some(argument) = logging.get("argument").and_then(Value::as_str) {
             let id = logging.get("file").and_then(|f| f["id"].as_str()).unwrap_or("log4j2.xml");
-            let path = version_dir.join(format!("{id}.xml"));
+            let path = logging_dir.join(format!("{id}.xml"));
             if path.is_file() { jvm_args.push(argument.replace("${path}", &path.to_string_lossy())); }
         }
     }
@@ -1238,5 +1553,6 @@ pub fn launch_minecraft_instance(app: AppHandle, instance_id: String, ram_gb: u8
     command.args(&jvm_args).arg(main_class).args(&game_args).current_dir(&game_dir)
         .stdout(Stdio::from(log_file)).stderr(Stdio::from(stderr_file));
     command.spawn().map_err(|e| format!("Could not start Minecraft with {}: {e}", java_path.display()))?;
-    Ok(format!("Started Minecraft {version} for {}. Process output: {}", auth.username, process_log_path.display()))
+    Ok(format!("Started Minecraft {game_version} ({}) for {}. Process output: {}", instance.loader, auth.username, process_log_path.display()))
 }
+
